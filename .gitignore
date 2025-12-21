@@ -13,3 +13,4 @@ local.mk
 *.hex2
 *.gtkw
 parsetab.py
+compile_commands.json
