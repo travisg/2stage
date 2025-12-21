@@ -113,7 +113,9 @@ int main(int argc, char **argv) {
             fprintf(stderr, "cannot open '%s' for writing\n", memname);
             return -1;
         }
-        write(fd, memory, sizeof(memory));
+        if (write(fd, memory, sizeof(memory)) < 0) {
+            fprintf(stderr, "error writing to '%s'\n", memname);
+        }
         close(fd);
     }
     return 0;

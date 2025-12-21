@@ -28,15 +28,15 @@ module regfile(
 
     /* port a */
     input [RADDRWIDTH-1:0] raddr_a,
-    output [REGWIDTH-1:0] rdata_a,
+    output logic [REGWIDTH-1:0] rdata_a,
 
     /* port b */
     input [RADDRWIDTH-1:0] raddr_b,
-    output [REGWIDTH-1:0] rdata_b,
+    output logic [REGWIDTH-1:0] rdata_b,
 
     /* port c */
     input [RADDRWIDTH-1:0] raddr_c,
-    output [REGWIDTH-1:0] rdata_c,
+    output logic [REGWIDTH-1:0] rdata_c,
 
     /* write port */
     input we,

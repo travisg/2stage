@@ -28,6 +28,7 @@
 #include "Vsim__Dpi.h"
 #include "verilated.h"
 #include <verilated_vcd_c.h>
+#include "svdpi.h"
 
 #define MEMTRACE 0
 
@@ -35,21 +36,27 @@ static uint16_t memory[65536];
 
 static uint64_t now = 0;
 
-void dpi_mem_write(int i, int addr, int data)
+extern "C" void dpi_mem_write(const svLogicVecVal* i, const svLogicVecVal* addr, const svLogicVecVal* data)
 {
-    memory[addr] = data;
+    int addr_val = addr->aval;
+    int data_val = data->aval;
+    memory[addr_val] = data_val;
 
 #if MEMTRACE
-    printf("%lu W %d: addr 0x%04x, data 0x%04x\n", now, i, addr, data);
+    int i_val = i->aval;
+    printf("%lu W %d: addr 0x%04x, data 0x%04x\n", now, i_val, addr_val, data_val);
 #endif
 }
 
-void dpi_mem_read(int i, int addr, int *data)
+extern "C" void dpi_mem_read(const svLogicVecVal* i, const svLogicVecVal* addr, svLogicVecVal* data)
 {
-    *data = memory[addr];
+    int addr_val = addr->aval;
+    data->aval = memory[addr_val];
+    data->bval = 0;
 
 #if MEMTRACE
-    printf("%lu R %d: addr 0x%04x, data 0x%04x\n", now, i, addr, *data);
+    int i_val = i->aval;
+    printf("%lu R %d: addr 0x%04x, data 0x%04x\n", now, i_val, addr_val, data->aval);
 #endif
 }
 
@@ -159,7 +166,9 @@ int main(int argc, char **argv) {
             fprintf(stderr, "cannot open '%s' for writing\n", omemname);
             return -1;
         }
-        write(fd, memory, sizeof(memory));
+        if (write(fd, memory, sizeof(memory)) < 0) {
+            fprintf(stderr, "error writing to '%s'\n", omemname);
+        }
         close(fd);
     }
 

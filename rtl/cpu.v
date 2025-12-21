@@ -29,7 +29,7 @@ module cpu(
 
     output [IADDRWIDTH-1:0] addr,
     input  [DWIDTH-1:0] rdata,
-    output [DWIDTH-1:0] wdata,
+    output logic [DWIDTH-1:0] wdata,
     output re,
     output we
 );
