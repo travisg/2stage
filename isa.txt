@@ -1,36 +1,39 @@
 registers
 8 registers
-r0 == zero
+r0 == zero (writes to r0 are silently discarded)
 condition reg NZCV
 
 arch registers (only visible to specific instructions):
 lr  (special reg 0)
 sp  (special reg 1)
 pc  (special reg 2)
-cr  (special reg 3)
+cr  (special reg 3) - condition register NZCV (bottom 4 bits), future generic control register
 special reg 4-7 unused
 
-ops:
-00000 - mov :      d = a + b (no cc writeback)
+ops (top 5 bits):
+00000 - addnw:     d = a + b (no cc writeback / silent add)
 00001 - add : NZCV d = a + b
 00010 - adc : NZCV d = a + b + carry
 00011 - sub : NZCV d = a - b
-00100 - sbc : NZCV d = a - b - carry
+00100 - sbc : NZCV d = a - b + carry - 1
 00101 - and : NZ   d = a & b
 00110 - or  : NZ   d = a | b
 00111 - xor : NZ   d = a ^ b
-01000 - lsl : NZ   d = a << b
-01001 - lsr : NZ   d = a >> b
-01010 - asr : NZ   d = (signed)a >> b
-01011 - ror : NZ   d = rotate(a, b)
+01000 - lsl : NZC  d = a << b
+01001 - lsr : NZC  d = a >> b
+01010 - asr : NZC  d = (signed)a >> b
+01011 - ror : NZC  d = rotate(a, b)
+            (For shift amounts >= 16: lsl/lsr result is 0, asr result is 0 or -1, ror is modulo 16)
+            (If the shift amount is 0, the C flag is preserved unchanged)
+            (Note: condition flags not explicitly listed above, such as V for shifts, are preserved unchanged)
 
 01100 - ldr : d = memory(a + b)
 01101 - str : memory(a + b) = d
 
-01110 - pop  : pop a list of regs from stack, ascending
-01111 - push : push a list of regs on stack, descending
+01110 - pop  : pop a list of regs from stack
+01111 - push : push a list of regs on stack
 
-10xxx - branch
+10xxx - branch (see below)
 
 11xxx - unused
 
@@ -52,6 +55,7 @@ OOOOO DDD AAA bbbbb
                     is A reg normal or special
 
 load/store ops:
+    memory is strictly 16-bit word-addressed.
     use the same addressing modes as the alu ops
 
     ldr/str reg, [reg + reg]
@@ -63,11 +67,15 @@ push/pop ops:
 -----------------
 OOOOO PLSCrrrrrrr
 
-push <reglist>
-pop  <reglist>
+push <reglist> (Full Descending: SP points to last occupied word, pre-decrement on push)
+pop  <reglist> (post-increment on pop)
 
+    PLSC bits select special registers to push/pop: P=pc, L=lr, S=sp, C=cr
     register are push/pulled in order, low to high:
         r1, r2, r3, r4, r5, r6, r7, cr, sp, lr, pc
+
+    It should be possible to return from a function by pushing lr on entry and popping pc on exit.
+    (Note on SP: pushing SP writes its original value before the push started. Popping SP overwrites the stack pointer with the loaded value, discarding the auto-incremented address).
 
 branch ops:
 11 1111 0000000000
@@ -76,14 +84,15 @@ branch ops:
     short conditional branch:
 10 CCCC oooooooooo  - b  - conditional branch (unconditional is 1110)
 
-         10 bit signed offset (-512/511)
+         10 bit signed offset (-512/511) relative to the address of the following instruction (PC + 1)
 
     long unconditional branch (with link), uses nv conditional:
-10 1111 Lxxxxx0rrr   - b(l) reg
-10 1111 Lxxxxx0000   - b(l) #16bit signed offset (next instruction word)
-10 1111 Lxxxxx1RRR   - b(l) special reg (only lr makes sense here)
+    (the 'x' bits are reserved and should be 0)
+10 1111 Lxxxxx0rrr   - b(l) reg (target is absolute address in reg)
+10 1111 Lxxxxx0000   - b(l) #16bit signed offset (next instruction word, relative to PC + 2)
+10 1111 Lxxxxx1RRR   - b(l) special reg (only lr makes sense here, target is absolute address in reg)
 
-        L moves next instruction into lr register
+        L moves address of the next instruction into lr register (PC + 1 for register branch, PC + 2 for immediate branch)
 
 unused:
 11 11110000000000
@@ -92,10 +101,14 @@ unused:
 11 xxxxxxxxxxxxxx
 
 pseudo instructions:
+    nop         - addnw r0, r0, #0
+    mov d, a    - addnw d, a, #0 (if a is register)
+    mov d, b    - addnw d, r0, b (if b is immediate or label)
+    mov d       - addnw d, d, #0
     neg d, b    - sub d, r0, b
     not d, a    - xor d, a, #-1
     neg d       - sub d, r0, d
-    not d       - sub d, r0, d
+    not d       - xor d, d, #-1
     teq a, b    - xor r0, a, b
     tst a, b    - and r0, a, b
     cmp a, b    - sub r0, a, b

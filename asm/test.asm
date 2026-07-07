@@ -40,7 +40,9 @@ start:
     b   end     // a label is has not seen
 
     // get all the instructions
-    nop         // mov r0, r0 == 0
+    nop         // addnw r0, r0, #0
+    addnw r1, r2, r3
+    addnw r1, r2, 4
     mov r0      // mov r0, r0
     mov r0, r0
     mov r1, r2
