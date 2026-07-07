@@ -14,7 +14,7 @@ tokens = (
 )
 
 INSTRUCTIONS = (
-    "mov",
+    "addnw",
     "add",
     "adc",
     "sub",

@@ -4,10 +4,23 @@ start:
 // bunch of random instructions to test the decoder and assembler
     mov r2, 1
     add r3, r2, 4
+    addnw r7, r2, 3
     sub r4, r2, 1 // should set Z condition
 
     mov sp, 5
     mov lr, 6
+
+    // test sbc logic
+    mov r1, 0
+    mov r2, 1
+    sub r3, r1, r2  // r3 = 0 - 1 = -1, C=0 (borrow)
+    sbc r4, r1, r1  // r4 = 0 - 0 + C - 1 = -1
+
+    // test shift carry logic
+    mov r1, 0x8000
+    lsl r2, r1, 1   // r2 = 0, C = 1 (bit 15 shifted out)
+    mov r3, 0
+    adc r4, r3, r3  // r4 = 0 + 0 + C = 1
     mov lr, 0
     mov lr, sp
 

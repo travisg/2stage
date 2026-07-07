@@ -35,7 +35,7 @@ class IFormat:
         self.flags = flags
 
 opcode_table = {
-    'mov': IFormat(0b00000 << 11, ITYPE.ALU, ATYPE.DB),
+    'addnw': IFormat(0b00000 << 11, ITYPE.ALU, ATYPE.DAB),
     'add': IFormat(0b00001 << 11, ITYPE.ALU, ATYPE.DAB),
     'adc': IFormat(0b00010 << 11, ITYPE.ALU, ATYPE.DAB),
     'sub': IFormat(0b00011 << 11, ITYPE.ALU, ATYPE.DAB),
@@ -73,9 +73,10 @@ opcode_table = {
     'b':   IFormat(0b10000 << 11 | (0b1110 << 10), ITYPE.SHORT_OR_LONG_BRANCH, ATYPE.D),
     'bl':  IFormat(0b10000 << 11 | (0b1110 << 10) | (1<<9), ITYPE.LONG_BRANCH, ATYPE.D),
 
-    'nop': IFormat(0b00000 << 11, ITYPE.ALU, ATYPE.NONE), # mov r0, r0
+    'nop': IFormat(0b00000 << 11, ITYPE.ALU, ATYPE.NONE), # addnw r0, r0, #0
 
     # pseudo instructions
+    'mov': IFormat(0b00000 << 11, ITYPE.ALU, ATYPE.DB), # addnw d, a, #0 or addnw d, r0, b
     'neg': IFormat(0b00011 << 11, ITYPE.ALU, ATYPE.DB, IFORMAT_FLAG.FORCE_B), # sub d, r0, b or sub d, r0, d
     'not': IFormat(0b00111 << 11, ITYPE.ALU, ATYPE.DA_MINUS1), # xor d, a, #-1
     'teq': IFormat(0b00111 << 11, ITYPE.ALU, ATYPE.AB), # xor r0, a, b

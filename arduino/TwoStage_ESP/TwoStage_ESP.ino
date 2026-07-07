@@ -468,7 +468,7 @@ int CPU::Execute() {
     // decode ops
     uint16_t temp;
     switch (opcode) {
-    case 0b00000: // mov :      d = a + b (no cc writeback)
+    case 0b00000: // addnw :    d = a + b (no cc writeback / silent add)
         Put_reg(d_reg, do_add(a_val, b_val, 0, false));
         break;
     case 0b00001: // add : NZCV d = a + b
@@ -476,14 +476,14 @@ int CPU::Execute() {
         break;
     case 0b00010: // adc : NZCV d = a + b + carry
         Put_reg(d_reg, do_add(a_val, b_val,
-                              Get_reg(CR_REGISTER) & CR_C_BIT ? 1 : 0, true));
+        Get_reg(CR_REGISTER) & CR_C_BIT ? 1 : 0, true));
         break;
     case 0b00011: // sub : NZCV d = a - b
         Put_reg(d_reg, do_add(a_val, ~b_val, 1, true));
         break;
     case 0b00100: // sbc : NZCV d = a - b - borrow
         Put_reg(d_reg, do_add(a_val, ~b_val,
-                              Get_reg(CR_REGISTER) & CR_C_BIT ? 1 : 0, true));
+        Get_reg(CR_REGISTER) & CR_C_BIT ? 1 : 0, true));
         break;
     case 0b00101: // and : NZ   d = a & b
         temp = a_val & b_val;
@@ -500,23 +500,39 @@ int CPU::Execute() {
         set_NZ(temp);
         Put_reg(d_reg, temp);
         break;
-    case 0b01000: // lsl : NZ   d = a << b
+    case 0b01000: // lsl : NZC  d = a << b
         temp = LSL(a_val, b_val);
+        if (b_val > 0) {
+            bool carry = (b_val <= 16) ? BIT_SHIFT(a_val, 16 - b_val) : 0;
+            Set_reg_bit(CR_REGISTER, CR_C_BIT, carry);
+        }
         set_NZ(temp);
         Put_reg(d_reg, temp);
         break;
-    case 0b01001: // lsr : NZ   d = a >> b
+    case 0b01001: // lsr : NZC  d = a >> b
         temp = LSR(a_val, b_val);
+        if (b_val > 0) {
+            bool carry = (b_val <= 16) ? BIT_SHIFT(a_val, b_val - 1) : 0;
+            Set_reg_bit(CR_REGISTER, CR_C_BIT, carry);
+        }
         set_NZ(temp);
         Put_reg(d_reg, temp);
         break;
-    case 0b01010: // asr : NZ   d = (signed)a >> b
+    case 0b01010: // asr : NZC  d = (signed)a >> b
         temp = ASR(a_val, b_val);
+        if (b_val > 0) {
+            bool carry = (b_val < 16) ? BIT_SHIFT(a_val, b_val - 1) : BIT_SHIFT(a_val, 15);
+            Set_reg_bit(CR_REGISTER, CR_C_BIT, carry);
+        }
         set_NZ(temp);
         Put_reg(d_reg, temp);
         break;
-    case 0b01011: // ror : NZ   d = rotate(a, b)
+    case 0b01011: // ror : NZC  d = rotate(a, b)
         temp = ROR(a_val, b_val);
+        if (b_val > 0) {
+            bool carry = BIT_SHIFT(a_val, (b_val - 1) % 16);
+            Set_reg_bit(CR_REGISTER, CR_C_BIT, carry);
+        }
         set_NZ(temp);
         Put_reg(d_reg, temp);
         break;
