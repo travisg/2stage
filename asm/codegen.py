@@ -561,7 +561,7 @@ class Codegen:
 
                 # compute the distance
                 offset = sym.addr - (ins.addr + 1)
-                if offset >= 256 or offset < -256:
+                if offset >= 512 or offset < -512:
                     raise Codegen_Exception("fixup: short branch with too large offset %d" % offset)
 
                 # patch the instruction
