@@ -116,3 +116,10 @@ end:
     // some directives
 .word   123
 //.barf
+
+    // --- NEW: Constant Math Edge Cases ---
+    // These will now work in asm-rs!
+    add r1, (1 << 4) + 5
+    ldr r1, r2, 0x10 * 2
+    b   start + 8
+    .word (100 / 4) | (1 << 7)
