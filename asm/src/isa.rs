@@ -67,9 +67,9 @@ pub enum Expr {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reg {
     R(u8), // r0-r7
-    Lr,    // r8
-    Sp,    // r9
-    Pc,    // r10
+    Pc,    // r8
+    Lr,    // r9
+    Sp,    // r10
     Cr,    // r11
 }
 
@@ -77,9 +77,9 @@ impl Reg {
     pub fn to_num(&self) -> u8 {
         match self {
             Reg::R(n) => *n,
-            Reg::Lr => 8,
-            Reg::Sp => 9,
-            Reg::Pc => 10,
+            Reg::Pc => 8,
+            Reg::Lr => 9,
+            Reg::Sp => 10,
             Reg::Cr => 11,
         }
     }
@@ -291,7 +291,7 @@ pub fn get_opcode_table() -> std::collections::HashMap<&'static str, IFormat> {
         IType::LongBranch,
         AType::D
     );
-    add!("ret", 0xBC08, IType::Alu, AType::None);             // b lr
+    add!("ret", 0xBC09, IType::Alu, AType::None);             // b lr
 
     table
 }

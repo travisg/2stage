@@ -216,8 +216,9 @@ always_comb begin
                 DECODE: begin
                     if (branch_reg_special) begin
                         case (branch_reg)
-                            3'd0: s2_pc_next = reg_lr;
-                            3'd1: s2_pc_next = reg_sp;
+                            3'd0: s2_pc_next = pc;
+                            3'd1: s2_pc_next = reg_lr;
+                            3'd2: s2_pc_next = reg_sp;
                             default: s2_pc_next = pc; // XXX should be undefined
                         endcase
                     end else begin
@@ -318,16 +319,18 @@ always_comb begin
                         // special d register
                         do_reg_writeback = 0;
                         case (reg_d)
-                            3'd0: reg_lr_next = alu_result;
-                            3'd1: reg_sp_next = alu_result;
+                            3'd1: reg_lr_next = alu_result;
+                            3'd2: reg_sp_next = alu_result;
                             default: ; // XXX should be undefined
                         endcase
                     end
                     if (ir[0]) begin
                         // special a register
                         case (reg_a)
-                            3'd0: alu_a_in = reg_lr;
-                            3'd1: alu_a_in = reg_sp;
+                            3'd0: alu_a_in = pc;
+                            3'd1: alu_a_in = reg_lr;
+                            3'd2: alu_a_in = reg_sp;
+                            3'd3: alu_a_in = { 12'd0, reg_cc };
                             default: alu_a_in = 16'd0; // XXX should be undefined
                         endcase
                     end
@@ -379,8 +382,10 @@ always_comb begin
                 if (ir[0]) begin
                     // special a register
                     case (reg_a)
-                        3'd0: alu_a_in = reg_lr;
-                        3'd1: alu_a_in = reg_sp;
+                        3'd0: alu_a_in = pc;
+                        3'd1: alu_a_in = reg_lr;
+                        3'd2: alu_a_in = reg_sp;
+                        3'd3: alu_a_in = { 12'd0, reg_cc };
                         default: alu_a_in = 16'd0; // XXX should be undefined
                     endcase
                 end
@@ -407,9 +412,9 @@ always_comb begin
 
                         if (reg_d_special) begin
                             case (reg_d)
-                                3'd0: reg_lr_next = rdata;
-                                3'd1: reg_sp_next = rdata;
-                                3'd2: ; // XXX implement pc load here
+                                3'd0: ; // XXX implement pc load here
+                                3'd1: reg_lr_next = rdata;
+                                3'd2: reg_sp_next = rdata;
                                 3'd3: reg_cc_next = rdata[3:0];
                                 default: ; // XXX should be undefined
                             endcase
@@ -437,9 +442,9 @@ always_comb begin
                         s2_to_s1_stall = 1;
                         if (reg_d_special) begin
                             case (reg_d)
-                                3'd0: wdata = reg_lr;
-                                3'd1: wdata = reg_sp;
-                                3'd2: wdata = pc;
+                                3'd0: wdata = pc;
+                                3'd1: wdata = reg_lr;
+                                3'd2: wdata = reg_sp;
                                 3'd3: wdata = { 12'd0, reg_cc };
                                 default: ; // XXX should be undefined
                             endcase

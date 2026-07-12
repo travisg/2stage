@@ -4,9 +4,9 @@ r0 == zero (writes to r0 are silently discarded)
 condition reg NZCV
 
 arch registers (only visible to specific instructions):
-lr  (special reg 0)
-sp  (special reg 1)
-pc  (special reg 2)
+pc  (special reg 0)
+lr  (special reg 1)
+sp  (special reg 2)
 cr  (special reg 3) - condition register NZCV (bottom 4 bits), future generic control register
 special reg 4-7 unused, future expansion: interrupt control, memory management, etc.
 

@@ -9,7 +9,7 @@ Welcome! This file serves as a map and technical orientation for any AI agent or
 This project implements a simple **2-stage pipelined CPU in Verilog** (using fetch and execute/writeback stages) with the following features:
 - **Data/Address width**: 16-bit word-addressed memory bus.
 - **Register File**: 8 general-purpose registers (`r0` through `r7`). `r0` is hardwired to zero (writes are discarded).
-- **Special Registers**: `lr` (link register, special reg 0), `sp` (stack pointer, special reg 1), `pc` (program counter, special reg 2), and `cr` (condition/control register, special reg 3).
+- **Special Registers**: `pc` (program counter, special reg 0), `lr` (link register, special reg 1), `sp` (stack pointer, special reg 2), and `cr` (condition/control register, special reg 3).
 - **Flags**: NZCV (Negative, Zero, Carry, Overflow) condition flags in the `cr` register.
 - **Assembler**: A custom Rust-based assembler that parses assembly source code (with preprocessing via standard `cpp`) and emits raw binary or hex representations.
 - **Simulation**: Verilator-based simulator/testbench with trace generation (`.vcd` waveforms).
@@ -83,3 +83,16 @@ Build targets are managed using makefiles. Run these commands from the root dire
   ```bash
   make -C src
   ```
+
+---
+
+## 4. Commit Message Style Guide
+
+When committing changes to this repository, prefix the commit message with a bracketed topic matching the modified component(s), for example:
+- `[isa]` for ISA design/documentation changes
+- `[asm]` for Rust assembler changes
+- `[rtl]` for Verilog pipeline changes
+- `[arduino]` for FPGA/Arduino code changes
+- `[docs]` or `[AGENT]` for agent guide/documentation changes
+
+Multiple prefixes can be combined if a change spans multiple components, e.g., `[isa][asm] message`.

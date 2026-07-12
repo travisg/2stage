@@ -54,9 +54,9 @@ MD_MAX72XX mx = MD_MAX72XX(HARDWARE_TYPE, CS_PIN, MAX_DEVICES);
 /* Global constants */
 #define NUM_REGISTERS 16
 #define REGISTER_SIZE 16
-#define LR_REGISTER 8
-#define SP_REGISTER 9
-#define PC_REGISTER 10
+#define PC_REGISTER 8
+#define LR_REGISTER 9
+#define SP_REGISTER 10
 #define CR_REGISTER 11
 
 #define CR_V_BIT 0
