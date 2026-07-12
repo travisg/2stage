@@ -29,6 +29,7 @@ pub enum OutputData {
         op2: u16,
         fixup_type: FixupType,
         fixup_sym: Option<String>,
+        fixup_expr: Option<Expr>,
     },
     Data {
         addr: u16,
@@ -107,6 +108,61 @@ impl Codegen {
         }
     }
 
+    fn expr_has_symbol(expr: &Expr) -> bool {
+        match expr {
+            Expr::Num(_) => false,
+            Expr::Sym(_) => true,
+            Expr::Add(l, r)
+            | Expr::Sub(l, r)
+            | Expr::Mul(l, r)
+            | Expr::Div(l, r)
+            | Expr::Shl(l, r)
+            | Expr::Shr(l, r)
+            | Expr::And(l, r)
+            | Expr::Or(l, r)
+            | Expr::Xor(l, r) => Self::expr_has_symbol(l) || Self::expr_has_symbol(r),
+            Expr::Neg(v) | Expr::Not(v) => Self::expr_has_symbol(v),
+        }
+    }
+
+    fn eval_expr_with_symbols(
+        symbols: &HashMap<String, Symbol>,
+        expr: &Expr,
+    ) -> Result<i32, String> {
+        match expr {
+            Expr::Num(n) => Ok(*n),
+            Expr::Sym(sym) => {
+                if let Some(s) = symbols.get(sym) {
+                    if s.resolved {
+                        Ok(s.addr as i32)
+                    } else {
+                        Err(format!("Symbol '{}' not resolved yet", sym))
+                    }
+                } else {
+                    Err(format!("Symbol '{}' not found", sym))
+                }
+            }
+            Expr::Add(l, r) => Ok(Self::eval_expr_with_symbols(symbols, l)? + Self::eval_expr_with_symbols(symbols, r)?),
+            Expr::Sub(l, r) => Ok(Self::eval_expr_with_symbols(symbols, l)? - Self::eval_expr_with_symbols(symbols, r)?),
+            Expr::Mul(l, r) => Ok(Self::eval_expr_with_symbols(symbols, l)? * Self::eval_expr_with_symbols(symbols, r)?),
+            Expr::Div(l, r) => {
+                let denom = Self::eval_expr_with_symbols(symbols, r)?;
+                if denom == 0 {
+                    Err("Divide by zero".to_string())
+                } else {
+                    Ok(Self::eval_expr_with_symbols(symbols, l)? / denom)
+                }
+            }
+            Expr::Shl(l, r) => Ok(Self::eval_expr_with_symbols(symbols, l)? << Self::eval_expr_with_symbols(symbols, r)?),
+            Expr::Shr(l, r) => Ok(Self::eval_expr_with_symbols(symbols, l)? >> Self::eval_expr_with_symbols(symbols, r)?),
+            Expr::And(l, r) => Ok(Self::eval_expr_with_symbols(symbols, l)? & Self::eval_expr_with_symbols(symbols, r)?),
+            Expr::Or(l, r) => Ok(Self::eval_expr_with_symbols(symbols, l)? | Self::eval_expr_with_symbols(symbols, r)?),
+            Expr::Xor(l, r) => Ok(Self::eval_expr_with_symbols(symbols, l)? ^ Self::eval_expr_with_symbols(symbols, r)?),
+            Expr::Neg(v) => Ok(-Self::eval_expr_with_symbols(symbols, v)?),
+            Expr::Not(v) => Ok(!Self::eval_expr_with_symbols(symbols, v)?),
+        }
+    }
+
     fn arg_to_string(&self, arg: &Arg) -> String {
         match arg {
             Arg::Reg(r) => match r {
@@ -117,15 +173,14 @@ impl Codegen {
                 Reg::Cr => "cr".to_string(),
             },
             Arg::Expr(e) => {
+                // Preserve symbol names in comments (Python assembler behavior).
+                if let Expr::Sym(s) = e {
+                    return s.clone();
+                }
                 if let Ok(v) = self.eval_expr(e) {
                     format!("{:#x}", v)
                 } else {
-                    // Try to extract just the symbol if it's a simple sym
-                    if let Expr::Sym(s) = e {
-                        s.clone()
-                    } else {
-                        format!("{:?}", e)
-                    }
+                    format!("{:?}", e)
                 }
             }
             Arg::String(s) => format!("\"{}\"", s),
@@ -206,7 +261,7 @@ impl Codegen {
                         data.push(0);
                     } else if let Ok(val) = self.eval_expr(e) {
                         data.push((val & 0xffff) as u16);
-                        string = format!(".word {:#06x}", val & 0xffff);
+                        string = format!(".word {:04x}", val & 0xffff);
                     } else {
                         return Err("Unresolved complex expression in .word".into());
                     }
@@ -235,18 +290,25 @@ impl Codegen {
                 if name.ends_with("z") {
                     bytes.push(0);
                 }
-                let string = format!(".{} \"{}\"", name, String::from_utf8_lossy(&bytes));
+                let string = format!(".{} '{}'", name, s);
 
-                if name.starts_with("asciib") {
+                if name.starts_with("ascii") {
                     for b in bytes {
                         data.push(b as u16);
                     }
                 } else {
+                    if bytes.len() % 2 != 0 {
+                        bytes.push(0);
+                    }
                     let mut i = 0;
                     while i < bytes.len() {
-                        let b1 = bytes[i];
-                        let b2 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
-                        data.push(((b1 as u16) << 8) | (b2 as u16));
+                        let pair = [bytes[i], bytes[i + 1]];
+                        let word = if cfg!(target_endian = "little") {
+                            u16::from_le_bytes(pair)
+                        } else {
+                            u16::from_be_bytes(pair)
+                        };
+                        data.push(word);
                         i += 2;
                     }
                 }
@@ -275,6 +337,7 @@ impl Codegen {
         let mut i_length = 1;
         let mut fixup_type = FixupType::None;
         let mut fixup_sym = None;
+        let mut fixup_expr: Option<Expr> = None;
 
         let arg_count = ins.args.len();
         let mut dest_arg = Arg::Reg(Reg::R(0));
@@ -383,6 +446,68 @@ impl Codegen {
                         match_found = true;
                     }
                 }
+                AType::DaPlus1 => {
+                    if arg_count == 2 {
+                        dest_arg = ins.args[0].clone();
+                        a_arg = ins.args[1].clone();
+                        b_arg = Arg::Expr(Expr::Num(1));
+                        match_found = true;
+                    } else if arg_count == 1 {
+                        dest_arg = ins.args[0].clone();
+                        a_arg = ins.args[0].clone();
+                        b_arg = Arg::Expr(Expr::Num(1));
+                        match_found = true;
+                    }
+                }
+                AType::Dr0Zero => {
+                    if arg_count == 1 {
+                        dest_arg = ins.args[0].clone();
+                        a_arg = Arg::Reg(Reg::R(0));
+                        b_arg = Arg::Expr(Expr::Num(0));
+                        match_found = true;
+                    }
+                }
+                AType::Da0xff => {
+                    if arg_count == 2 {
+                        dest_arg = ins.args[0].clone();
+                        a_arg = ins.args[1].clone();
+                        b_arg = Arg::Expr(Expr::Num(0x00FF));
+                        match_found = true;
+                    } else if arg_count == 1 {
+                        dest_arg = ins.args[0].clone();
+                        a_arg = ins.args[0].clone();
+                        b_arg = Arg::Expr(Expr::Num(0x00FF));
+                        match_found = true;
+                    }
+                }
+                AType::Rol => {
+                    let temp_b;
+                    if arg_count == 3 {
+                        dest_arg = ins.args[0].clone();
+                        a_arg = ins.args[1].clone();
+                        temp_b = ins.args[2].clone();
+                        match_found = true;
+                    } else if arg_count == 2 {
+                        dest_arg = ins.args[0].clone();
+                        a_arg = ins.args[0].clone();
+                        temp_b = ins.args[1].clone();
+                        match_found = true;
+                    } else {
+                        return Err(format!("Invalid arg count for AType::Rol"));
+                    }
+
+                    if match_found {
+                        match temp_b {
+                            Arg::Expr(e) => {
+                                b_arg = Arg::Expr(Expr::Sub(
+                                    Box::new(Expr::Num(16)),
+                                    Box::new(e),
+                                ));
+                            }
+                            _ => return Err(format!("Shift amount for rol must be an expression")),
+                        }
+                    }
+                }
             }
 
             if !match_found {
@@ -483,7 +608,7 @@ impl Codegen {
             if op.itype == IType::ShortOrLongBranch {
                 match arg {
                     Arg::Reg(_) => long_branch = true,
-                    Arg::Expr(Expr::Sym(_)) => long_branch = true, // all label branches long form for now
+                    Arg::Expr(e) if Self::expr_has_symbol(e) => long_branch = true,
                     Arg::Expr(e) => {
                         if let Ok(v) = self.eval_expr(e) {
                             if v >= 512 || v < -512 {
@@ -498,9 +623,9 @@ impl Codegen {
             if !long_branch {
                 match arg {
                     Arg::Reg(_) => return Err("register on short branch".into()),
-                    Arg::Expr(Expr::Sym(s)) => {
+                    Arg::Expr(e) if Self::expr_has_symbol(e) => {
                         fixup_type = FixupType::ShortBranch;
-                        fixup_sym = Some(s.clone());
+                        fixup_expr = Some(e.clone());
                     }
                     Arg::Expr(e) => {
                         if let Ok(v) = self.eval_expr(e) {
@@ -521,11 +646,11 @@ impl Codegen {
                         }
                         i_op |= r.to_num() as u16;
                     }
-                    Arg::Expr(Expr::Sym(s)) => {
+                    Arg::Expr(e) if Self::expr_has_symbol(e) => {
                         i_op2 = 0;
                         i_length += 1;
                         fixup_type = FixupType::LongBranch;
-                        fixup_sym = Some(s.clone());
+                        fixup_expr = Some(e.clone());
                     }
                     Arg::Expr(e) => {
                         if let Ok(v) = self.eval_expr(e) {
@@ -548,6 +673,7 @@ impl Codegen {
             op2: i_op2,
             fixup_type,
             fixup_sym,
+            fixup_expr,
         });
         self.cur_addr += i_length;
 
@@ -555,49 +681,63 @@ impl Codegen {
     }
 
     pub fn handle_fixups(&mut self) -> Result<(), String> {
+        let symbols = self.symbols.clone();
         for out in self.output.iter_mut() {
-            let (fixup_type, fixup_sym_name) = match out {
+            let (fixup_type, fixup_sym_name, fixup_expr) = match out {
                 OutputData::Instruction {
                     fixup_type,
                     fixup_sym,
+                    fixup_expr,
                     ..
-                } => (*fixup_type, fixup_sym.clone()),
+                } => (*fixup_type, fixup_sym.clone(), fixup_expr.clone()),
                 OutputData::Data {
                     fixup_type,
                     fixup_sym,
                     ..
-                } => (*fixup_type, fixup_sym.clone()),
+                } => (*fixup_type, fixup_sym.clone(), None),
             };
 
             if fixup_type == FixupType::None {
                 continue;
             }
-            let sym_name = fixup_sym_name.ok_or("fixup has no symbol reference")?;
-
-            // Retrieve symbol
-            let sym_addr = if let Some(s) = self.symbols.get(&sym_name) {
-                if !s.resolved {
-                    return Err(format!(
-                        "fixup: referring to unresolved symbol '{}'",
-                        sym_name
-                    ));
+            let sym_addr = if let Some(sym_name) = fixup_sym_name {
+                // Retrieve symbol
+                if let Some(s) = self.symbols.get(&sym_name) {
+                    if !s.resolved {
+                        return Err(format!(
+                            "fixup: referring to unresolved symbol '{}'",
+                            sym_name
+                        ));
+                    }
+                    s.addr
+                } else {
+                    return Err(format!("fixup: unknown symbol '{}'", sym_name));
                 }
-                s.addr
             } else {
-                return Err(format!("fixup: unknown symbol '{}'", sym_name));
+                0
             };
 
             match out {
                 OutputData::Instruction { op, op2, addr, .. } => match fixup_type {
                     FixupType::ShortBranch => {
-                        let offset = (sym_addr as i32) - (*addr as i32 + 1);
+                        let target = if let Some(expr) = fixup_expr.as_ref() {
+                            Self::eval_expr_with_symbols(&symbols, expr)?
+                        } else {
+                            sym_addr as i32
+                        };
+                        let offset = target - (*addr as i32 + 1);
                         if offset >= 512 || offset < -512 {
                             return Err(format!("short branch with too large offset {}", offset));
                         }
                         *op |= (offset as u16) & 0x3ff;
                     }
                     FixupType::LongBranch => {
-                        let offset = (sym_addr as i32) - (*addr as i32 + 2);
+                        let target = if let Some(expr) = fixup_expr.as_ref() {
+                            Self::eval_expr_with_symbols(&symbols, expr)?
+                        } else {
+                            sym_addr as i32
+                        };
+                        let offset = target - (*addr as i32 + 2);
                         *op2 = (offset as u16) & 0xffff;
                     }
                     FixupType::SymbolLong => {
@@ -646,6 +786,43 @@ impl Codegen {
                             writeln!(file, "{:04x} // 0x{:04x} {}", d, addr, string)?;
                         } else {
                             writeln!(file, "{:04x}", d)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn output_hex2(&self, path: &str) -> std::io::Result<()> {
+        let mut file = File::create(path)?;
+        for out in &self.output {
+            match out {
+                OutputData::Instruction {
+                    addr,
+                    length,
+                    string,
+                    op,
+                    op2,
+                    ..
+                } => {
+                    writeln!(file, "0x{:04x}, // 0x{:04x} {}", op, addr, string)?;
+                    if *length == 2 {
+                        writeln!(file, "0x{:04x},", op2)?;
+                    }
+                }
+                OutputData::Data {
+                    addr,
+                    length: _,
+                    string,
+                    data,
+                    ..
+                } => {
+                    for (i, d) in data.iter().enumerate() {
+                        if i == 0 {
+                            writeln!(file, "0x{:04x}, // 0x{:04x} {}", d, addr, string)?;
+                        } else {
+                            writeln!(file, "0x{:04x},", d)?;
                         }
                     }
                 }

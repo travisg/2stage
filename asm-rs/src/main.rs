@@ -99,7 +99,7 @@ fn main() {
             if verbose {
                 println!("outputting hex2 file");
             }
-            code.output_hex(&hex2_path)
+            code.output_hex2(&hex2_path)
                 .expect("failed to write hex2 file");
         }
 

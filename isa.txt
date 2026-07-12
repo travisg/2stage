@@ -8,7 +8,7 @@ lr  (special reg 0)
 sp  (special reg 1)
 pc  (special reg 2)
 cr  (special reg 3) - condition register NZCV (bottom 4 bits), future generic control register
-special reg 4-7 unused
+special reg 4-7 unused, future expansion: interrupt control, memory management, etc.
 
 ops (top 5 bits):
 00000 - addnw:     d = a + b (no cc writeback / silent add)
@@ -25,7 +25,8 @@ ops (top 5 bits):
 01011 - ror : NZC  d = rotate(a, b)
             (For shift amounts >= 16: lsl/lsr result is 0, asr result is 0 or -1, ror is modulo 16)
             (If the shift amount is 0, the C flag is preserved unchanged)
-            (Note: condition flags not explicitly listed above, such as V for shifts, are preserved unchanged)
+
+Note: condition flags not explicitly listed above, such as V for shifts, are preserved unchanged
 
 01100 - ldr : d = memory(a + b)
 01101 - str : memory(a + b) = d
@@ -45,8 +46,8 @@ OOOOO DDD AAA bbbbb
 
     b addressing mode:
               0XXXX - immediate (4 bit signed, except for shifts which use unsigned)
-              10BBB - register
-              11ida - special switches that affect a and d and b
+              10BBB - register (3 bit BBB)
+              11ida - special switches that affect the d, a, and b slot
                 i bit:
                     b is stored in next word (otherwise b is immediate 0)
                 d bit:
@@ -82,17 +83,23 @@ branch ops:
 54 3210 9876543210
 ------------------
     short conditional branch:
-10 CCCC oooooooooo  - b  - conditional branch (unconditional is 1110)
+10 CCCC oooooooooo  - b<cond>  - conditional branch (unconditional is 1110)
 
-         10 bit signed offset (-512/511) relative to the address of the following instruction (PC + 1)
+         10 bit signed offset (-512/511) relative to the address of the following instruction (PC + 1).
+         Note: the offset is in words, not bytes.
+         The offset is added to the PC after it has been incremented to point to the next instruction.
 
     long unconditional branch (with link), uses nv conditional:
-    (the 'x' bits are reserved and should be 0)
-10 1111 Lxxxxx0rrr   - b(l) reg (target is absolute address in reg)
-10 1111 Lxxxxx0000   - b(l) #16bit signed offset (next instruction word, relative to PC + 2)
-10 1111 Lxxxxx1RRR   - b(l) special reg (only lr makes sense here, target is absolute address in reg)
+10 1111 L000000rrr   - b(l) reg (target is absolute address in reg)
+10 1111 L000000000   - b(l) #16bit signed offset (next instruction word, relative to PC + 2)
+10 1111 L000001RRR   - b(l) special reg (only lr makes sense here, target is absolute address in reg)
 
         L moves address of the next instruction into lr register (PC + 1 for register branch, PC + 2 for immediate branch)
+
+Note: without the L all of these could be synthesized with a movne to pc, consider making the L bit redundant for non linking branches.
+
+unused branch opcodes:
+10 1111
 
 unused:
 11 11110000000000
@@ -100,19 +107,55 @@ unused:
 -----------------
 11 xxxxxxxxxxxxxx
 
+Expansion spaces:
+    1. Unused Opcodes (11xxx):
+        11 xxxxxxxxxxxxxx  -  All opcodes starting with 11 (11000 to 11111) are completely unused.
+        (This represents 1/4 of the total instruction space, i.e., 2^14 = 16,384 encodings)
+
+    2. Unused Branch Encodings (10 1111):
+        10 1111 L PPPPPP rrr  -  Where L is link bit (bit 9), PPPPPP (bits 8:3) is sub-opcode, and rrr (bits 2:0) is register.
+        - PPPPPP values 000010 to 111111 are completely unused.
+
 pseudo instructions:
+    # Data Movement / Copies
     nop         - addnw r0, r0, #0
     mov d, a    - addnw d, a, #0 (if a is register)
     mov d, b    - addnw d, r0, b (if b is immediate or label)
     mov d       - addnw d, d, #0
+    movs d, a   - add d, a, #0 (if a is register)
+    movs d, b   - add d, r0, b (if b is immediate or label)
+    clr d       - addnw d, r0, #0
+
+    # Arithmetic & Negation
     neg d, b    - sub d, r0, b
-    not d, a    - xor d, a, #-1
     neg d       - sub d, r0, d
+    inc d, a    - add d, a, #1
+    inc d       - add d, d, #1
+    dec d, a    - sub d, a, #1
+    dec d       - sub d, d, #1
+    incnw d, a  - addnw d, a, #1
+    incnw d     - addnw d, d, #1
+    decnw d, a  - addnw d, a, #-1
+    decnw d     - addnw d, d, #-1
+
+    # Logical, Shifts & Rotates
+    not d, a    - xor d, a, #-1
     not d       - xor d, d, #-1
-    teq a, b    - xor r0, a, b
-    tst a, b    - and r0, a, b
+    uxtb d, a   - and d, a, #0x00FF
+    uxtb d      - and d, d, #0x00FF
+    rol d, a, b - ror d, a, #(16 - b) (if b is immediate)
+    rol d, b    - ror d, d, #(16 - b) (if b is immediate)
+
+    # Comparisons & Tests
     cmp a, b    - sub r0, a, b
     cmn a, b    - add r0, a, b
+    tst a, b    - and r0, a, b
+    teq a, b    - xor r0, a, b
+
+    # Control Flow & Branches
+    jmp target  - b target (unconditional short/long branch, target can be label, register, or immediate)
+    call target - bl target (unconditional branch with link, target can be label, register, or immediate)
+    ret         - b lr
 
 conditions (ARM style):
 0000 eq          Equal.                                                      Z==1

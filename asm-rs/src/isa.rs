@@ -15,6 +15,10 @@ pub enum AType {
     D,        // b   D
     DaMinus1, // not D, A    --- xor D, A, #-1
     Ab,       // tst A, B    --- xor r0, A, B
+    DaPlus1,  // inc D, A    --- add D, A, #1
+    Dr0Zero,  // clr D       --- addnw D, r0, #0
+    Da0xff,   // uxtb D, A   --- and D, A, #0x00FF
+    Rol,      // rol D, A, n --- ror D, A, 16-n
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,10 +246,15 @@ pub fn get_opcode_table() -> std::collections::HashMap<&'static str, IFormat> {
         AType::D
     );
 
-    add!("nop", 0b00000 << 11, IType::Alu, AType::None); // addnw r0, r0, #0
-
     // pseudo instructions
+
+    // Data Movement / Copies
+    add!("nop", 0b00000 << 11, IType::Alu, AType::None); // addnw r0, r0, #0
     add!("mov", 0b00000 << 11, IType::Alu, AType::Db); // addnw d, a, #0 or addnw d, r0, b
+    add!("movs", 0b00001 << 11, IType::Alu, AType::Db);       // add d, a, #0 or add d, r0, b
+    add!("clr", 0b00000 << 11, IType::Alu, AType::Dr0Zero);   // addnw d, r0, #0
+
+    // Arithmetic & Negation
     add!(
         "neg",
         0b00011 << 11,
@@ -253,11 +262,36 @@ pub fn get_opcode_table() -> std::collections::HashMap<&'static str, IFormat> {
         AType::Db,
         IFormatFlag::ForceB
     ); // sub d, r0, b or sub d, r0, d
+    add!("inc", 0b00001 << 11, IType::Alu, AType::DaPlus1);   // add d, a, #1
+    add!("dec", 0b00011 << 11, IType::Alu, AType::DaPlus1);   // sub d, a, #1
+    add!("incnw", 0b00000 << 11, IType::Alu, AType::DaPlus1); // addnw d, a, #1
+    add!("decnw", 0b00000 << 11, IType::Alu, AType::DaMinus1); // addnw d, a, #-1
+
+    // Logical, Shifts & Rotates
     add!("not", 0b00111 << 11, IType::Alu, AType::DaMinus1); // xor d, a, #-1
-    add!("teq", 0b00111 << 11, IType::Alu, AType::Ab); // xor r0, a, b
-    add!("tst", 0b00101 << 11, IType::Alu, AType::Ab); // and r0, a, b
+    add!("uxtb", 0b00101 << 11, IType::Alu, AType::Da0xff);   // and d, a, #0x00ff
+    add!("rol", 0b01011 << 11, IType::Alu, AType::Rol);       // ror d, a, 16-n
+
+    // Comparisons & Tests
     add!("cmp", 0b00011 << 11, IType::Alu, AType::Ab); // sub r0, a, b
     add!("cmn", 0b00001 << 11, IType::Alu, AType::Ab); // add r0, a, b
+    add!("tst", 0b00101 << 11, IType::Alu, AType::Ab); // and r0, a, b
+    add!("teq", 0b00111 << 11, IType::Alu, AType::Ab); // xor r0, a, b
+
+    // Control Flow & Branches
+    add!(
+        "jmp",
+        (0b10000 << 11) | (0b1110 << 10),
+        IType::ShortOrLongBranch,
+        AType::D
+    );
+    add!(
+        "call",
+        (0b10000 << 11) | (0b1110 << 10) | (1 << 9),
+        IType::LongBranch,
+        AType::D
+    );
+    add!("ret", 0xBC08, IType::Alu, AType::None);             // b lr
 
     table
 }
