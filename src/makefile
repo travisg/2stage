@@ -15,13 +15,13 @@ clean:
 	rm -f -- $(OUT)
 
 %.hex: %.asm
-	../asm/asm.py -x $@ $<
+	../asm/target/release/asm -x $@ $<
 
 %.hex2: %.asm
-	../asm/asm.py -X $@ $<
+	../asm/target/release/asm -X $@ $<
 
 %.bin: %.asm
-	../asm/asm.py -o $@ $<
+	../asm/target/release/asm -o $@ $<
 
 .PHONY: all clean
 

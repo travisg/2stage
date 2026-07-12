@@ -87,7 +87,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "asm-rs"
+name = "asm"
 version = "0.1.0"
 dependencies = [
  "ariadne",

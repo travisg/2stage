@@ -1,5 +1,5 @@
 #!/bin/sh
 
-../asm/asm.py -x test.hex clearmem.asm || exit 1
+../asm/target/release/asm -x test.hex ../src/clearmem.asm || exit 1
 make || exit 1
 time ./build/Vsim -im test.hex -om out.bin

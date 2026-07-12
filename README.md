@@ -7,7 +7,7 @@ A simple 2 stage cpu in verilog
 * [isa.txt](isa.txt) - The instruction set
 * [rtl](rtl) - Verilog implementation
   * [rtl/de2-115](rtl/de2-115) - Altera Quartus project for DE-115 fpga board
-* [asm](asm) - Python based assembler
+* [asm](asm) - Rust based assembler
 * [src](src) - Assembly code
 
 ## Requirements
