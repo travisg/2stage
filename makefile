@@ -15,6 +15,12 @@ rtl: asm
 	$(MAKE) -C rtl
 
 
-.PHONY: all clean
+test: asm src
+	$(MAKE) -C src test
+
+update-gold: asm src
+	$(MAKE) -C src update-gold
+
+.PHONY: all clean test update-gold
 .PHONY: asm src rtl
 
