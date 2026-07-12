@@ -15,3 +15,4 @@ local.mk
 *.gtkw
 parsetab.py
 compile_commands.json
+target/

@@ -8,6 +8,7 @@ A simple 2 stage cpu in verilog
 * [rtl](rtl) - Verilog implementation
   * [rtl/de2-115](rtl/de2-115) - Altera Quartus project for DE-115 fpga board
 * [asm](asm) - Rust based assembler
+* [emu](emu) - Rust based emulator
 * [src](src) - Assembly code
 
 ## Requirements

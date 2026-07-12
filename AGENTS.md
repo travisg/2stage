@@ -39,6 +39,13 @@ Click the links below to explore the core components of the project:
 - [asm/src/codegen.rs](asm/src/codegen.rs): Binary and hex file generation passes (fixup/label resolution).
 - [asm/src/isa.rs](asm/src/isa.rs): Mapping from instructions to binary encoding definitions.
 
+### Rust Emulator
+- [emu/Cargo.toml](emu/Cargo.toml): Emulator project configuration.
+- [emu/src/main.rs](emu/src/main.rs): Entrypoint for loading `.bin` files and running the emulator.
+- [emu/src/cpu.rs](emu/src/cpu.rs): CPU execution engine modeling the 2-stage pipeline behavior.
+- [emu/src/decode.rs](emu/src/decode.rs): 16-bit ISA instruction parsing.
+- [emu/src/bus.rs](emu/src/bus.rs): Memory map and I/O bus simulator (e.g. UART).
+
 ### Assembly Code Sources
 - [src/test.asm](src/test.asm): Main unit test suite assembly program.
 - [src/clearmem.asm](src/clearmem.asm): Memory-clearing utility program.
