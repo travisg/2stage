@@ -46,10 +46,10 @@ here_addr:
     .word here
 
 here:
-    b   pc // should fall through, equivalent to branching to next instruction
+    jmp   pc // should fall through, equivalent to branching to next instruction
 
     // branch and link to a function
-    bl  func
+    call  func
 
     // count up loop, using r1 and r2
     mov r2, 0
@@ -58,10 +58,10 @@ here:
     mov r5, 0x8000
     mov r6, 0xf000
 loop:
-    bl count_loop_func
+    call count_loop_func
 
     // bump r2
-    add r2, 1
+    inc r2
 
     lsl r3, 1
     ror r4, 1
@@ -73,16 +73,16 @@ loop:
 
     // busy count r1 from 0 to 0xffff
 count_loop_func:
-    mov r1, 0
+    clr r1
     // increment r1. when it wraps to 0 the Z bit will be set and bne will fall through
 count_loop:
-    add r1, 1
+    inc r1
     bne count_loop
-    b   lr
+    ret
 
 func:
     mov r5, lr
-    b lr
+    ret
 
 data:
     .word 0x99
