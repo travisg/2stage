@@ -26,6 +26,10 @@ struct Args {
     /// Enable memory access tracing
     #[arg(long)]
     trace_mem: bool,
+
+    /// Enable CPU register state tracing
+    #[arg(long)]
+    trace_regs: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -56,7 +60,7 @@ fn main() -> anyhow::Result<()> {
         bus.memory[load_addr + i] = word;
     }
 
-    let mut cpu = Cpu::new(bus, args.trace_inst);
+    let mut cpu = Cpu::new(bus, args.trace_inst, args.trace_regs);
     cpu.write_reg(decode::Reg::Pc, args.load_addr);
 
     // Run emulator loop

@@ -5,14 +5,16 @@ pub struct Cpu {
     pub regs: [u16; 12], // r0-r7, pc, lr, sp, cr
     pub bus: Bus,
     pub trace_inst: bool,
+    pub trace_regs: bool,
 }
 
 impl Cpu {
-    pub fn new(bus: Bus, trace_inst: bool) -> Self {
+    pub fn new(bus: Bus, trace_inst: bool, trace_regs: bool) -> Self {
         Self {
             regs: [0; 12],
             bus,
             trace_inst,
+            trace_regs,
         }
     }
 
@@ -57,6 +59,15 @@ impl Cpu {
         self.write_reg(Reg::Cr, cr);
     }
 
+    pub fn dump_regs(&self) {
+        let (n, z, c, v) = self.get_nzcv();
+        let flags = format!("{}{}{}{}", if n { "N" } else { "-" }, if z { "Z" } else { "-" }, if c { "C" } else { "-" }, if v { "V" } else { "-" });
+        println!("r0: 0000 r1: {:04x} r2: {:04x} r3: {:04x} r4: {:04x} r5: {:04x} r6: {:04x} r7: {:04x}",
+            self.regs[1], self.regs[2], self.regs[3], self.regs[4], self.regs[5], self.regs[6], self.regs[7]);
+        println!("pc: {:04x} lr: {:04x} sp: {:04x} cr: {:04x} [{}]",
+            self.regs[8], self.regs[9], self.regs[10], self.regs[11], flags);
+    }
+
     pub fn check_cond(&self, cond: u8) -> bool {
         let (n, z, c, v) = self.get_nzcv();
         match cond {
@@ -95,6 +106,10 @@ impl Cpu {
         let current_pc = self.read_reg(Reg::Pc);
         let word = self.bus.read(current_pc);
         let inst = decode(word, &self.bus, current_pc);
+
+        if self.trace_regs {
+            self.dump_regs();
+        }
 
         if self.trace_inst {
             println!("PC: {:#06x}  Inst: {:#06x}  {}", current_pc, word, inst);
@@ -384,7 +399,7 @@ mod tests {
         bus.write(0, 0x0953); // add r1, r2, r3
         bus.write(1, 0xFFFF); // invalid to halt
         
-        let mut cpu = Cpu::new(bus, false);
+        let mut cpu = Cpu::new(bus, false, false);
         cpu.write_reg(Reg::R(2), 0xFFFF);
         cpu.write_reg(Reg::R(3), 0x0001);
         cpu.write_reg(Reg::Pc, 0);
