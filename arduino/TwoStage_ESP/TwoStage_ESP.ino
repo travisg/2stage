@@ -476,14 +476,14 @@ int CPU::Execute() {
         break;
     case 0b00010: // adc : NZCV d = a + b + carry
         Put_reg(d_reg, do_add(a_val, b_val,
-        Get_reg(CR_REGISTER) & CR_C_BIT ? 1 : 0, true));
+        Get_reg(CR_REGISTER) & CR_C_BIT_MASK ? 1 : 0, true));
         break;
     case 0b00011: // sub : NZCV d = a - b
         Put_reg(d_reg, do_add(a_val, ~b_val, 1, true));
         break;
     case 0b00100: // sbc : NZCV d = a - b - borrow
         Put_reg(d_reg, do_add(a_val, ~b_val,
-        Get_reg(CR_REGISTER) & CR_C_BIT ? 1 : 0, true));
+        Get_reg(CR_REGISTER) & CR_C_BIT_MASK ? 1 : 0, true));
         break;
     case 0b00101: // and : NZ   d = a & b
         temp = a_val & b_val;
