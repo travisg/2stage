@@ -14,6 +14,8 @@ This project implements a simple **2-stage pipelined CPU** (fetch and execute/wr
 
 plus **`asm/`**, a custom Rust assembler, and **`src/`**, assembly programs.
 
+**Current development phase**: the ISA is still being developed. `isa.txt` and the Rust emulator are kept in sync as the reference pair; the RTL and Arduino implementations are intentionally allowed to drift until the ISA stabilizes, and will be fixed up afterward. Don't treat RTL/Arduino mismatches as bugs to fix now.
+
 Key architectural facts:
 - **Data/Address width**: 16-bit **word-addressed** memory bus — addresses index 16-bit words, not bytes.
 - **Register File**: 8 general-purpose registers (`r0` through `r7`). `r0` is hardwired to zero (writes are discarded).
