@@ -328,17 +328,14 @@ impl Cpu {
                         z = d_val == 0;
                     }
                     Opcode::Ror => {
-                        if b_val == 0 {
-                            d_val = a_val;
+                        let shift = b_val & 15;
+                        d_val = if shift == 0 {
+                            a_val
                         } else {
-                            let shift = b_val & 15;
-                            if shift == 0 {
-                                d_val = a_val;
-                                c = (a_val & 0x8000) != 0;
-                            } else {
-                                d_val = (a_val >> shift) | (a_val << (16 - shift));
-                                c = (d_val & 0x8000) != 0;
-                            }
+                            (a_val >> shift) | (a_val << (16 - shift))
+                        };
+                        if shift != 0 {
+                            c = (a_val & (1 << (shift - 1))) != 0;
                         }
                         n = (d_val & 0x8000) != 0;
                         z = d_val == 0;
@@ -387,31 +384,84 @@ mod tests {
         // add r1, r2, r3 -> r2=0xFFFF, r3=0x0001 -> r1=0, Z=1, C=1, N=0, V=0
         // instruction: add r1, r2, r3 (op=1, d=1, a=2, b=r3 -> b_mode=011000) -> 0x0948 (let's use hand-assembled hex)
         // Actually, it's easier to just put the instructions in memory and let the CPU run.
-        
+
         // mov r2, 0xFFFF -> addnw r2, r0, -1 -> top5=00000, d=2, a=0, b_mode=15 (imm=0xFFFF for addnw?)
         // wait, b_mode=1000 -> imm=-8?
         // Let's just directly write registers and run an `add` instruction.
-        
+
         // add r1, r2, r3 -> op=1 (Add), d=1, a=2, b=r3
         // top5 = 00001, d=001, a=010, b_mode = 10011 (reg 3)
         // word = (1 << 11) | (1 << 8) | (2 << 5) | (0x13) = 0x0800 | 0x0100 | 0x0040 | 0x0013 = 0x0953
-        
+
         bus.write(0, 0x0953); // add r1, r2, r3
         bus.write(1, 0xFFFF); // invalid to halt
-        
+
         let mut cpu = Cpu::new(bus, false, false);
         cpu.write_reg(Reg::R(2), 0xFFFF);
         cpu.write_reg(Reg::R(3), 0x0001);
         cpu.write_reg(Reg::Pc, 0);
-        
+
         assert!(cpu.step()); // Executes `add r1, r2, r3`
-        
+
         assert_eq!(cpu.read_reg(Reg::R(1)), 0);
         let cr = cpu.read_reg(Reg::Cr);
         // NZCV = cr[3:0] -> N=0, Z=1, C=1, V=0 -> 0110 in binary -> 6
         assert_eq!(cr & 0xF, 0b0110);
-        
+
         assert!(!cpu.step()); // Halts on invalid 0xFFFF
+    }
+
+    // Execute a single `ror r1, r2, r3` with r2=a, r3=b and initial flags
+    // N=0 Z=0 C=c_in V=v_in; returns (result, n, z, c, v).
+    fn run_ror(a: u16, b: u16, c_in: bool, v_in: bool) -> (u16, bool, bool, bool, bool) {
+        let mut bus = Bus::new(false);
+        // ror r1, r2, r3 -> top5 = 01011, d=001, a=010, b_mode = 10011 (reg 3)
+        // word = (0x0B << 11) | (1 << 8) | (2 << 5) | 0x13 = 0x5953
+        bus.write(0, 0x5953);
+        bus.write(1, 0xFFFF); // invalid to halt
+
+        let mut cpu = Cpu::new(bus, false, false);
+        cpu.write_reg(Reg::R(2), a);
+        cpu.write_reg(Reg::R(3), b);
+        cpu.set_nzcv(false, false, c_in, v_in);
+        cpu.write_reg(Reg::Pc, 0);
+
+        assert!(cpu.step());
+        let (n, z, c, v) = cpu.get_nzcv();
+        (cpu.read_reg(Reg::R(1)), n, z, c, v)
+    }
+
+    #[test]
+    fn test_cpu_ror_basic() {
+        // 0x8001 ror 1 = 0xC000; C = bit 0 rotated out = 1; N=1
+        assert_eq!(run_ror(0x8001, 1, false, false), (0xC000, true, false, true, false));
+        // 0x0002 ror 1 = 0x0001; C = bit 0 = 0
+        assert_eq!(run_ror(0x0002, 1, true, false), (0x0001, false, false, false, false));
+        // 0x0018 ror 4 = 0x8001; C = bit 3 rotated out = 1; N=1
+        assert_eq!(run_ror(0x0018, 4, false, false), (0x8001, true, false, true, false));
+        // 0 ror 5 = 0; Z=1, C = bit 4 of 0 = 0 (overwritten even though set on entry)
+        assert_eq!(run_ror(0x0000, 5, true, false), (0x0000, false, true, false, false));
+    }
+
+    #[test]
+    fn test_cpu_ror_zero_shift_preserves_carry() {
+        // Shift amount of 0: result = a, C preserved unchanged
+        assert_eq!(run_ror(0x1234, 0, true, false), (0x1234, false, false, true, false));
+        assert_eq!(run_ror(0x1234, 0, false, false), (0x1234, false, false, false, false));
+    }
+
+    #[test]
+    fn test_cpu_ror_shift_is_modulo_16() {
+        // Effective shift = b mod 16; multiples of 16 behave as shift 0 (C preserved)
+        assert_eq!(run_ror(0x8000, 16, false, false), (0x8000, true, false, false, false));
+        assert_eq!(run_ror(0x8000, 32, true, false), (0x8000, true, false, true, false));
+        // 0x0018 ror 20 == ror 4
+        assert_eq!(run_ror(0x0018, 20, false, false), (0x8001, true, false, true, false));
+    }
+
+    #[test]
+    fn test_cpu_ror_preserves_v() {
+        assert_eq!(run_ror(0x0002, 1, false, true), (0x0001, false, false, false, true));
     }
 }
 
