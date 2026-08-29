@@ -7,57 +7,8 @@ separately in `rtl/problems.md`; this document focuses on the ISA specification 
 
 ## Design Discussion
 
-### r0 = zero: worth it?
-
-**The addressing-mode argument is weak.** The `b` field already has a 4-bit signed
-immediate mode (`0XXXX`) that covers `a + 0` directly without needing r0. So r0=zero
-doesn't simplify addressing much in practice.
-
-**The real value is opcode-free flag operations.** Without r0 as a discard sink,
-`cmp`, `tst`, `teq`, and `cmn` each need their own opcode. Combined with a dedicated
-`mov` and `neg`, that's 5–6 opcode slots consumed to replace what r0=zero provides
-for free. In a 32-entry opcode table that is already half spoken for, that is
-expensive.
-
-**The cost is real but bounded.** You're down to 7 usable GPRs (r1–r7). With lr and
-sp accessible only via the special `11ida` encoding, register pressure in moderately
-complex functions will be felt. For a hobby/educational 16-bit CPU this is acceptable;
-for a compiler target it would be tight.
-
-**Conclusion:** r0=zero is the right call for this design. The opcode savings outweigh
-the lost register, especially given the tight 16-bit encoding budget.
-
-### `mov` (no CC writeback) vs. using `add`/`or`
-
-The current `mov` (opcode `00000`) is defined as `d = a + b` with no CC update. The
-question is whether this is worth an opcode slot versus just using `or d, a, #0` or
-`add d, a, #0`.
-
-**The no-CC-writeback property is genuinely valuable.** The critical pattern:
-
-```asm
-cmp  r1, r2
-mov  r3, r4    ; must not clobber CC before the branch
-beq  somewhere
-```
-
-Neither `add` nor `or` substitutes here because both update flags. Without a CC-free
-copy, code must be restructured or the CC register saved/restored around every such
-move, which is expensive on a machine with no dedicated CC-save instruction.
-
-**The "special case" cost is minimal.** CC-writeback behavior is already a per-opcode
-property in the decode table (NZCV / NZ / none). Adding one more entry in that table
-for `mov` is essentially free.
-
-**The name is slightly misleading.** `mov` is really a *silent add* — `d = a + b`
-with no flag side effects. It works as a register copy (`mov d, a` → `a + r0`) but
-also for silent address arithmetic with two operands.
-
-**The deeper alternative would be an S-bit** (à la ARM) on every instruction to
-optionally suppress CC writeback. This is elegant but costs 1 bit from somewhere in
-an already tight 16-bit encoding, so it is probably not worth it here.
-
-**Conclusion:** Keep `mov` (now appropriately renamed to `addnw` for clarity).
+(Settled questions — r0 = zero and the CC-free `addnw` — have been reviewed and kept;
+their justifications were removed from this document once the decisions were final.)
 
 ### Severe instruction bloat for stack-relative addressing
 
