@@ -1,7 +1,7 @@
 # ISA Critique
 
 A design-level review of the 2stage 16-bit ISA. RTL implementation bugs are tracked
-separately in `problems.md`; this document focuses on the ISA specification itself.
+separately in `rtl/problems.md`; this document focuses on the ISA specification itself.
 
 ---
 
@@ -61,15 +61,21 @@ an already tight 16-bit encoding, so it is probably not worth it here.
 
 ### Severe instruction bloat for stack-relative addressing
 
-Because `sp` (Special Reg 1) is not in the main register file, any ALU or Load/Store operation that uses `sp` as the base register (the `a` operand) must use the `11ida` encoding in the `b` field to toggle the special register bank (`a=1`). Because the `b` field is entirely consumed by the `11ida` escape code, the actual offset applied must be either `0` (if `i=0`) or the next 16-bit word (if `i=1`).
+Because `sp` (Special Reg 2) is not in the main register file, any ALU or Load/Store operation that uses `sp` as the base register (the `a` operand) must use the `11ida` encoding in the `b` field to toggle the special register bank (`a=1`). Because the `b` field is entirely consumed by the `11ida` escape code, the actual offset applied must be either `0` (if `i=0`) or the next 16-bit word (if `i=1`).
 
-Consequently, the ISA completely loses the ability to use the 4-bit immediate offset when dealing with the stack pointer. Every stack-relative memory access with a non-zero offset (like `ldr r1, [sp + #4]`) is forced to be a 32-bit instruction. This will cause massive code size bloat in compiled code where stack spills and local variables are heavily utilized.
+Consequently, the ISA completely loses the ability to use the 4-bit immediate offset when dealing with the stack pointer. `ldr r1, [sp]` is a single word, but every stack-relative access with a non-zero offset (like `ldr r1, [sp + #4]`) is forced to be a 32-bit instruction. Note that this is not limited to load/store: `add r1, sp, #4` (address-of-local) and `sub sp, sp, #4` (frame allocation) pay the same 2-word tax, since the escape applies to all ALU ops.
 
-**Proposed Solutions:**
+**Proposed Solutions** (ranked; 1 is the interim answer, 2 and 4 are the real ISA candidates):
 
-1. **Software mitigation (Frame Pointer):** By standardizing `r7` as a Frame Pointer (`fp`), we can do `mov r7, sp` in the function prologue. All local accesses then use `ldr r1, [r7 + #4]`, which takes advantage of the native 4-bit offset since `r7` is a standard register. This reduces the GPR pool to 6 but requires zero ISA changes.
-2. **ISA mitigation 1 (Swap SP with R7):** Make the stack pointer one of the 8 main registers in hardware (e.g. `r7 = sp`). This inherently fixes the load/store problem at the cost of a permanent GPR slot.
-3. **ISA mitigation 2 (Dedicated `ldr.sp`/`str.sp`):** Utilize 2 of the 8 available slots in the entirely unused `11xxx` opcode space to introduce dedicated stack load/store instructions (e.g., `11000 DDD oooooooo`). This approach is highly recommended as it preserves all 7 GPRs and grants a massive 8-bit unsigned offset (0-255 words) for local frames, vastly improving compiled code density.
+1. **Software mitigation (Frame Pointer):** Standardize `r7` as a Frame Pointer (`fp`): `mov r7, sp` in the function prologue is a single word (`addnw r7, sp, #0` via the `a`-special toggle with `i=0`). All local accesses then use `ldr r1, [r7 + #4]`, which takes advantage of the native 4-bit offset since `r7` is a standard register. This is opt-in per function — leaf functions and hand-tuned asm keep all 7 GPRs — and requires zero ISA changes, so it is the right answer while the ISA is still fluid, and it composes with any of the options below.
+
+2. **ISA mitigation 1 (Swap SP with R7):** Make the stack pointer one of the 8 main registers in hardware (`r7 = sp`). This is the classic answer (PDP-11, MSP430, ARM all keep sp in the main file) and fixes everything uniformly — `[sp ± imm4]`, `[sp + reg]`, sp arithmetic, address-of-local — with zero new encodings. It actually *frees* encoding space: the `S` bit in push/pop's `PLSC` becomes redundant (r7's bit already exists in the reglist), and special reg slot 2 opens up for a future banked/interrupt sp. Cost: a permanent 6-GPR pool — though in any non-leaf compiled function option 1 costs r7 anyway, so the effective difference is felt mainly in leaf functions and hand-written asm.
+
+3. **ISA mitigation 2 (Dedicated `ldr.sp`/`str.sp`):** Use 2 of the 8 slots in the unused `11xxx` opcode space for dedicated stack load/store instructions (e.g., `11000 DDD oooooooo`), giving an 8-bit unsigned offset (0-255 words) while preserving all 7 GPRs. **On reflection this is the weakest option**: it spends a quarter of the remaining top-level opcode space (space wanted for `ldrb`/`strb`, multiply) to fix only the load/store half of the problem — sp arithmetic stays 2-word; the 8-bit offset is far beyond realistic frame sizes on this machine, a sign the encoding spends bits in the wrong place; and the motivating "compiled code density" concern is speculative until a compiler exists.
+
+4. **ISA mitigation 3 (Reinterpret `a=r0` in ldr/str as sp):** For loads and stores, the `a = r0` encodings are nearly dead space: `[r0 + rB]` is fully redundant with `[rB + #0]`, and `[r0 + imm4]` is a marginal 16-word absolute window at 0xFFF8-0x0007. Redefine, *for ldr/str only, in the non-escape `b` modes*, `a`-field = 000 to mean **sp**. This yields one-word `ldr/str d, [sp + #imm4]` *and* `ldr/str d, [sp + rB]` (which no other option provides — useful for arrays on the stack), keeps all 7 GPRs, and consumes zero opcode space. Keeping the `11ida` escape's `a=000` as true r0 preserves the useful 2-word absolute form `ldr d, [#addr16]`. Costs: a decode special case (`op` is ldr/str, `a==000`, `b` not escape), and sp arithmetic remains 2-word — pair with the fp convention or accept 2-word frame setup in prologues.
+
+**Recommendation:** adopt option 1 now (it's free). When ready to commit an ISA change, the real choice is 2 vs. 4: pick 2 for a uniform, classic design at the cost of a 6-GPR pool; pick 4 to keep 7 GPRs at the cost of a decode irregularity and 2-word frame setup. Drop option 3.
 
 ---
 
@@ -78,6 +84,13 @@ Consequently, the ISA completely loses the ability to use the 4-bit immediate of
 - The `11xxx` opcode space (8 slots, 25% of the table) is completely unused. Not a
   bug, but worth noting as the primary expansion space for future additions (byte
   memory access, multiply, etc.).
+- `isa.txt` already observes (in the long-branch section) that the `L=0` long
+  branches are synthesizable via `addnw pc, ...`; taking that suggestion would free
+  the `10 1111 0...` encodings as additional expansion space.
+- The escape combination `11ida = 11000` (i=0, d=0, a=0) is redundant with immediate
+  `#0` — one spare `b`-field encoding if a flag is ever needed.
+- Shift immediates being unsigned 4-bit means `ror #8` (byte swap) is a single word —
+  a nice property worth preserving through any encoding changes.
 - No byte-level `ldrb`/`strb`. All memory operations are 16-bit word-sized. This
   makes string operations and byte-oriented I/O awkward.
 - No interrupt/exception mechanism is described at the ISA level, making the CPU
