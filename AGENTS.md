@@ -6,24 +6,28 @@ Welcome! This file serves as a map and technical orientation for any AI agent or
 
 ## 1. Project Overview & System Architecture
 
-This project implements a simple **2-stage pipelined CPU in Verilog** (using fetch and execute/writeback stages) with the following features:
-- **Data/Address width**: 16-bit word-addressed memory bus.
+This project implements a simple **2-stage pipelined CPU** (fetch and execute/writeback stages) with three parallel implementations of the same ISA:
+
+- **`rtl/`** — Verilog RTL, simulated with Verilator, deployed to an Altera DE2-115 FPGA (`rtl/de2-115/`)
+- **`emu/`** — Rust cycle-oriented emulator
+- **`arduino/`** — ESP32/ESP8266 sketch for loading binaries into the FPGA (contains its own small emulator)
+
+plus **`asm/`**, a custom Rust assembler, and **`src/`**, assembly programs.
+
+Key architectural facts:
+- **Data/Address width**: 16-bit **word-addressed** memory bus — addresses index 16-bit words, not bytes.
 - **Register File**: 8 general-purpose registers (`r0` through `r7`). `r0` is hardwired to zero (writes are discarded).
 - **Special Registers**: `pc` (program counter, special reg 0), `lr` (link register, special reg 1), `sp` (stack pointer, special reg 2), and `cr` (condition/control register, special reg 3).
 - **Flags**: NZCV (Negative, Zero, Carry, Overflow) condition flags in the `cr` register.
-- **Assembler**: A custom Rust-based assembler that parses assembly source code (with preprocessing via standard `cpp`) and emits raw binary or hex representations.
-- **Simulation**: Verilator-based simulator/testbench with trace generation (`.vcd` waveforms).
+- **I/O**: UART mapped at word address `0xF000` (data) / `0xF001` (status).
 
----
+## 2. Authoritative Documents
 
-## 2. Codebase Directory Map
-
-Click the links below to explore the core components of the project:
-
-### Specifications & Design Documents
-- [isa.txt](isa.txt): The authoritative Instruction Set Architecture specification, detailed opcode bits, addressing modes, and pseudoinstructions.
+- [isa.txt](isa.txt): The authoritative Instruction Set Architecture specification, detailed opcode bits, addressing modes, and pseudoinstructions. The RTL and emulators are implementations of it.
+- [rtl/problems.md](rtl/problems.md): Documented known bugs where the RTL deviates from the ISA (e.g. `add` includes carry, `hi`/`ls` test V instead of C, wrong carry on subtraction, `sbc` carry polarity inverted vs. ARM convention). The Rust emulator and Arduino emulator follow ARM-style semantics; the RTL currently does not in these cases. **Check this file before "fixing" a mismatch between implementations.**
 - [isa-critique.md](isa-critique.md): Design-level review of the ISA, including stack pointer addressing limitations, opcode table layout, and expansion capabilities.
-- [problems.md](problems.md): Documented RTL bugs, instruction/assembler flaws, and unimplemented specs.
+
+## 3. Codebase Directory Map
 
 ### Verilog RTL (CPU & Testbench)
 - [rtl/cpu.v](rtl/cpu.v): Main CPU core pipeline implementation (Fetch and Execute stages).
@@ -33,14 +37,12 @@ Click the links below to explore the core components of the project:
 - [rtl/sim.v](rtl/sim.v) & [rtl/dpi_memory.v](rtl/dpi_memory.v): Simulation-specific Verilog wrappers.
 
 ### Rust Assembler
-- [asm/Cargo.toml](asm/Cargo.toml): Assembler project configuration.
 - [asm/src/main.rs](asm/src/main.rs): Entrypoint of the assembler. Invokes the `cpp` preprocessor first.
 - [asm/src/parser.rs](asm/src/parser.rs): Syntax parsing implementation using Chumsky.
 - [asm/src/codegen.rs](asm/src/codegen.rs): Binary and hex file generation passes (fixup/label resolution).
 - [asm/src/isa.rs](asm/src/isa.rs): Mapping from instructions to binary encoding definitions.
 
 ### Rust Emulator
-- [emu/Cargo.toml](emu/Cargo.toml): Emulator project configuration.
 - [emu/src/main.rs](emu/src/main.rs): Entrypoint for loading `.bin` files and running the emulator.
 - [emu/src/cpu.rs](emu/src/cpu.rs): CPU execution engine modeling the 2-stage pipeline behavior.
 - [emu/src/decode.rs](emu/src/decode.rs): 16-bit ISA instruction parsing.
@@ -48,57 +50,62 @@ Click the links below to explore the core components of the project:
 
 ### Assembly Code Sources
 - [src/test.asm](src/test.asm): Main unit test suite assembly program.
+- [src/test-asm.asm](src/test-asm.asm): Assembler gold-vector test program (see `make test`).
 - [src/clearmem.asm](src/clearmem.asm): Memory-clearing utility program.
 - [src/uart.asm](src/uart.asm): UART serial driver routines.
 
 ### Hardwiring / FPGA programmer
 - [arduino/TwoStage_ESP/TwoStage_ESP.ino](arduino/TwoStage_ESP/TwoStage_ESP.ino): ESP32/ESP8266 interface sketch used for loading binary code and interacting with the FPGA board.
 
----
+## 4. Build & Test Commands
 
-## 3. Workflow & Key Development Commands
+The top-level `makefile` orchestrates everything (`src` and `rtl` depend on `asm`):
 
-Build targets are managed using makefiles. Run these commands from the root directory or respective subdirectories:
+```bash
+make             # build assembler (release), assemble src/, verilate RTL, build emulator
+make test        # assembler gold-vector test: assembles src/test-asm.asm, diffs against *.gold
+make update-gold # regenerate src/test-asm.{hex,hex2,bin}.gold after intentional encoding changes
+make clean
+```
 
-- **Build Everything**:
-  ```bash
-  make
-  ```
-  *(Compiles the Rust assembler in release mode, generates the hex/bin files for assembly programs, and verilates/builds the testbench and simulator).*
+Component builds: `make -C asm`, `make -C src`, `make -C rtl`, `make -C emu` (asm/emu are `cargo build --release` underneath).
 
-- **Build/Run Tests & View Waves**:
-  ```bash
-  # Compile testbench and simulator
-  make -C rtl
+Rust unit tests (decoder and CPU-execution tests live in `emu/src/decode.rs` and `emu/src/cpu.rs`):
 
-  # Run the Verilator simulation with test.hex loaded
-  make -C rtl sim
+```bash
+cd emu && cargo test
+cargo test decode::tests::some_test_name   # single test
+```
 
-  # Run simulation and dump a waveform trace (generates rtl/build/trace.vcd)
-  make -C rtl vcd
+RTL simulation (requires Verilator; GTKWave for waveforms):
 
-  # Open the waveform in GTKWave (requires graphic/X11 environment)
-  make -C rtl wave
-  ```
+```bash
+make -C rtl        # build testbench + simulator
+make -C rtl sim    # run Vsim with src/test.hex loaded
+make -C rtl vcd    # run testbench, dump rtl/build/trace.vcd
+make -C rtl wave   # open trace in gtkwave (needs X11)
+```
 
-- **Rebuild Assembler**:
-  ```bash
-  make -C asm
-  ```
+Run the emulator:
 
-- **Recompile Assembly Programs**:
-  ```bash
-  make -C src
-  ```
+```bash
+emu/target/release/emu src/test.bin
+emu/target/release/emu --trace-inst --trace-regs --trace-mem --load-addr 0x0100 <file.bin>
+```
 
----
+## 5. Assembler Pipeline
 
-## 4. Commit Message Style Guide
+`asm` pipes input through the standard `cpp` preprocessor (so `.asm` files may use `#define`/`#include`), parses with Chumsky ([asm/src/parser.rs](asm/src/parser.rs)), and does label/fixup resolution in [asm/src/codegen.rs](asm/src/codegen.rs). Instruction encodings live in [asm/src/isa.rs](asm/src/isa.rs); the emulator's decoder is [emu/src/decode.rs](emu/src/decode.rs) — a change to one usually requires a matching change in the other, plus [rtl/cpu.v](rtl/cpu.v)/[rtl/alu.v](rtl/alu.v), and re-running `make test` (and `make update-gold` if the new encoding is intentional).
+
+Output formats: `-o` raw binary, `-x` hex, `-X` "hex2" alternate format. `src/makefile` builds all three for every `.asm` file.
+
+## 6. Commit Message Style Guide
 
 When committing changes to this repository, prefix the commit message with a bracketed topic matching the modified component(s), for example:
 - `[isa]` for ISA design/documentation changes
 - `[asm]` for Rust assembler changes
 - `[rtl]` for Verilog pipeline changes
+- `[emu]` for Rust emulator changes
 - `[arduino]` for FPGA/Arduino code changes
 - `[docs]` or `[AGENT]` for agent guide/documentation changes
 
