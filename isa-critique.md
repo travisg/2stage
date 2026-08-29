@@ -123,6 +123,68 @@ the new forms (sp/pc-offset, byte) to `11xxx` — but while the ISA is fluid and
 emulator is the only implementation tracking it, churn is as cheap as it will ever
 be, and the orthogonal-quadrant decode is a lasting win. **Recommended: do the move.**
 
+### Reclaiming the `b` field: a stricter escape
+
+Could the `11ida` escape be restricted (e.g. forbid d and a special simultaneously) to
+win encodings back? On the *current* ISA, no — walking all 8 combos against real uses:
+
+| combo   | i,d,a           | carries today                                  |
+|---------|-----------------|------------------------------------------------|
+| `11000` | b=0, all normal | **dead** (≡ imm `#0`)                          |
+| `11001` | a special       | `mov rX, sp`, `mov rX, cr`                     |
+| `11010` | d special       | `mov sp, rX`, `mov cr, rX`                     |
+| `11011` | both            | **`ret`** (`addnw pc, lr`)                     |
+| `11100` | imm16           | `mov/add rX, #imm16` — hot                     |
+| `11101` | imm16, a special| `add rX, sp, #imm16`, `adr` (pc+imm)           |
+| `11110` | imm16, d special| `mov sp, #imm16` (boot) — rare                 |
+| `11111` | imm16, both     | `sub sp, sp, #imm16` — frame allocation        |
+
+Seven of eight earn their keep, and the "both special" combos a strictness rule would
+forbid include `ret` and frame allocation. The cross-product is efficient precisely
+because pc/lr/sp/cr are second-class citizens everything needs to touch.
+
+**But the proposals above evaporate the demand.** Each first-classing decision deletes
+rows from that table:
+
+- **sp = r7** kills the sp uses of `11101`/`11110`/`11111` — and makes small frame
+  allocation one word (`sub r7, r7, #imm4`), a bonus no other option provides.
+- **lr = r6 convention** (jal world): `ret` becomes `addnw pc, r6` — d-special only.
+- **`jal` with `d = r0`** is a link-discarded computed jump, subsuming `mov pc, rX`.
+- **Memory-quadrant literal pools** (`ldr rX, [pc + #imm7]`) subsume `adr`-style
+  pc+imm16 address generation.
+
+After the full program, the surviving escape customers are **cr** (flag save/restore,
+future interrupt handlers) and future special regs 4-7 — an mrs/msr-style pair:
+a-special read, d-special write, b always 0.
+
+One more free lunch: in register mode `10BBB`, `b = r0` is redundant (≡ imm `#0`), so
+`10000` can be redefined as "b = next-word imm16, normal regs" — absorbing the hot
+`11100` traffic at the same 2-word cost. (Note imm4 cannot shrink to help further:
+shifts need the full unsigned 0-15 range.) The reclaimed layout:
+
+```
+0XXXX   imm4                    (16)  unchanged
+10BBB   reg r1-r7               (7)   BBB != 0
+10000   imm16 in next word      (1)   was dead b=r0; replaces escape i=1, normal regs
+1100s   special access, b=0     (2)   s: a-special (read) / d-special (write)
+1101x   free                    (2)
+111xx   free                    (4)
+```
+
+**Six freed b-mode encodings**, usable across every ALU-format op — higher-leverage
+space than opcode slots. Candidates to hold them for: post-increment / pre-decrement
+modes for the memory quadrant's general form (`ldr d, [rA]+`, the word-string enabler;
+caveat: base writeback plus load destination is two GPR writes, so it wants the
+push/pop-style multi-cycle path rather than a second write port), or a wider-immediate
+mode. Best not spent yet — free b-modes are the most flexible currency this encoding
+has.
+
+**Sequencing matters:** the reclaim is downstream of the first-classing decisions, not
+a move that can be made first — reclaiming `111xx` before committing to sp=r7 / jal
+would force re-expanding the escape. The only cheap step now is reserving the dead
+`11000`. Patterns like `add rX, sp, #imm16` are consciously accepted as either
+one-word (`imm4`) or synthesized via the imm16 mode once sp is a normal register.
+
 ---
 
 ## Minor / Cosmetic
@@ -131,7 +193,8 @@ be, and the orthogonal-quadrant decode is a lasting win. **Recommended: do the m
   primary expansion space. The memory-quadrant proposal above is one way to lay it
   out; if that is not taken, byte access and multiply are the leading claimants.
 - The escape combination `11ida = 11000` (i=0, d=0, a=0) is redundant with immediate
-  `#0` — one spare `b`-field encoding if a flag is ever needed.
+  `#0`, as is `b = r0` in register mode — see the b-field reclaim section above for
+  the full accounting; reserving `11000` is the only step worth taking early.
 - Shift immediates being unsigned 4-bit means `ror #8` (byte swap) is a single word —
   a nice property worth preserving through any encoding changes.
 - No byte-level `ldrb`/`strb`. All memory operations are 16-bit word-sized, which
