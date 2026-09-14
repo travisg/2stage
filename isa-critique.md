@@ -185,13 +185,67 @@ would force re-expanding the escape. The only cheap step now is reserving the de
 `11000`. Patterns like `add rX, sp, #imm16` are consciously accepted as either
 one-word (`imm4`) or synthesized via the imm16 mode once sp is a normal register.
 
+### Post-program budget: room for mul/div and interrupts
+
+What remains once sp = r7, `jal`, the memory quadrant and the b-field reclaim have
+all landed:
+
+| resource                                   | free                  | suited to                              |
+|--------------------------------------------|-----------------------|----------------------------------------|
+| ALU-format top-level slots (`OOOOO DDD AAA bbbbb`) | **0-1**       | mul/div — the pinch                    |
+| `10 1111` block (10-bit payload, 1024 enc.) | all of it            | reti/wfi/halt, or a 2-register format  |
+| special reg slots                          | 6 of 8 (only pc, cr used) | epc, saved cr, int status, ivec, banked isp |
+| b-mode encodings                           | 6 x every ALU-format op | addressing modes only                |
+| push/pop `L`,`S` bits                      | 2                     | push/pop of epc / saved cr for nesting |
+
+The slot count is 0 because `11xxx` is fully consumed by `11 L B M` with the byte
+forms kept, `01100` goes to the general `jal`, and `01101` to `jal #simm11`. It becomes
+1 if `jal #simm11` is instead placed in the `10 1111` block as `10 1111 oooooooooo`
+(+-512 words, the same reach as `b<cond>`), which returns `01101`.
+
+**mul/div** want the real 3-operand format — `mul r1, r2, #10` with imm4 is a genuine
+use, and the b-mode decoder comes for free — so they need ALU-format slots. Three ways
+to find them:
+
+1. **Trim the byte forms** (the doc's existing deferral, made precise): `110LM` word
+   forms (4 slots) + `1110L` byte *general form only* (2 slots; sp/pc-relative byte
+   access is the rarest case) + `1111x` free (2 slots) for mul and div. Dropping bytes
+   entirely leaves `111xx` = 4 slots: mul, mulh, div, rem.
+2. **2-operand mul/div in `10 1111`**: `10 1111 PPPP AAA BBB` gives 16 sub-ops over
+   two registers. `mul a, b` (a = a*b) is the original-ARM shape; it loses the
+   immediate operand, which compilers mostly strength-reduce away anyway.
+3. **Relocate `jal #simm11`** into `10 1111` as above and take `01101` for mul; div via
+   option 1 or 2.
+
+Option 1's middle layout is the recommended one: bytes from sp/pc-relative bases are
+not worth two full slots, and mul/div get the format they deserve.
+
+**Interrupts cost no opcodes.** The pieces are special registers plus encodings the ISA
+already has:
+
+- **Entry**: hardware pushes `cr` then `pc` (matching the existing push order) and
+  clears an interrupt-enable bit that lives in `cr` — the "future generic control
+  register" role it is already documented for.
+- **Return**: `pop {cr, pc}`, already encodable via the PLSC `C` + `P` bits. IE and pc
+  are restored inside one uninterruptible multi-cycle instruction, so it is atomic;
+  `reti` is a pseudo-instruction.
+- **Enable/disable**: the surviving mrs/msr-style escape pair on `cr`.
+- **Setup**: ivec base and status in special regs 4-7; once sp = r7 frees slot 2, it
+  becomes a banked interrupt sp.
+- **wfi/halt**: two encodings in the `10 1111` block.
+
+One interaction: with `jal` making lr a convention (r6), a handler cannot rely on an
+architectural lr, so the stack-push entry model is the one that composes with the rest
+of the program. A banked epc/ecr model would instead need a real `reti` to restore both
+atomically — one encoding in `10 1111`, still cheap.
+
 ---
 
 ## Minor / Cosmetic
 
 - The `11xxx` opcode space (8 slots, 25% of the table) is completely unused — the
   primary expansion space. The memory-quadrant proposal above is one way to lay it
-  out; if that is not taken, byte access and multiply are the leading claimants.
+  out; the post-program budget section covers how multiply and byte access share it.
 - The escape combination `11ida = 11000` (i=0, d=0, a=0) is redundant with immediate
   `#0`, as is `b = r0` in register mode — see the b-field reclaim section above for
   the full accounting; reserving `11000` is the only step worth taking early.
@@ -202,4 +256,6 @@ one-word (`imm4`) or synthesized via the imm16 mode once sp is a normal register
   provides encoding room, but the byte-address semantics on a word-addressed bus
   remain an open design question.
 - No interrupt/exception mechanism is described at the ISA level, making the CPU
-  unsuitable for any OS or interrupt-driven use without out-of-band additions.
+  unsuitable for any OS or interrupt-driven use without out-of-band additions. The
+  post-program budget section sketches a zero-opcode design (push cr/pc on entry,
+  `pop {cr, pc}` to return, IE bit in cr).
