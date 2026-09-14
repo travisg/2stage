@@ -262,4 +262,4 @@ conditions (ARM style):
 1100 gt          Signed greater than.                                        (Z==0) && (N==V)
 1101 le          Signed less than or equal.                                  (Z==1) || (N!=V)
 1110 al          Always executed.
-1111 nv          never                                                       (unused, reserved block)
+1111 nv          never                                                       (crset/crclr and the reserved block)
