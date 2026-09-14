@@ -32,6 +32,7 @@ wire [15:0] rdata;
 wire [15:0] wdata;
 wire re;
 wire we;
+wire [1:0] be;
 
 cpu cpu0(
     .clk(clk),
@@ -41,7 +42,8 @@ cpu cpu0(
     .rdata(rdata),
     .wdata(wdata),
     .re(re),
-    .we(we)
+    .we(we),
+    .be(be)
 );
 
 dpi_memory mem(
@@ -54,7 +56,8 @@ dpi_memory mem(
 
     .waddr(addr),
     .wdata(wdata),
-    .we(we)
+    .we(we),
+    .be(be)
 );
 
 endmodule

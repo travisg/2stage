@@ -14,7 +14,7 @@ This project implements a simple **2-stage pipelined CPU** (fetch and execute/wr
 
 plus **`asm/`**, a custom Rust assembler, and **`src/`**, assembly programs.
 
-**Current development phase**: the ISA is still being developed. `isa.txt` and the Rust emulator are kept in sync as the reference pair; the RTL and Arduino implementations are intentionally allowed to drift until the ISA stabilizes, and will be fixed up afterward. Don't treat RTL/Arduino mismatches as bugs to fix now.
+**Current development phase**: `isa.txt` is the specification; the Rust assembler, the Rust emulator and the Verilog RTL all implement it and are kept in sync (`make test`, `cd emu && cargo test`, `make -C rtl check`). The Arduino sketch's built-in emulator still implements the pre-revision ISA and is fixed up separately; don't treat its mismatches as bugs to fix now. See [rtl/problems.md](rtl/problems.md) for the RTL's known gaps.
 
 Key architectural facts:
 - **Data/Address width**: 16-bit **word-addressed** memory bus — addresses index 16-bit words, not bytes.
@@ -53,6 +53,7 @@ Key architectural facts:
 ### Assembly Code Sources
 - [src/test.asm](src/test.asm): Main unit test suite assembly program.
 - [src/test-asm.asm](src/test-asm.asm): Assembler gold-vector test program (see `make test`).
+- [src/isatest.asm](src/isatest.asm): Differential emulator-vs-RTL test; stores every instruction class's results from word 0x800 (see `make -C rtl check`).
 - [src/clearmem.asm](src/clearmem.asm): Memory-clearing utility program.
 - [src/uart.asm](src/uart.asm): UART serial driver routines.
 
@@ -84,6 +85,7 @@ RTL simulation (requires Verilator; GTKWave for waveforms):
 ```bash
 make -C rtl        # build testbench + simulator
 make -C rtl alu-test  # verilate alu.v alone and check it against a C++ reference model
+make -C rtl check     # run src/isatest.asm and src/test.asm on emulator and RTL, compare RAM images
 make -C rtl sim    # run Vsim with src/test.hex loaded
 make -C rtl vcd    # run testbench, dump rtl/build/trace.vcd
 make -C rtl wave   # open trace in gtkwave (needs X11)
@@ -94,6 +96,7 @@ Run the emulator:
 ```bash
 emu/target/release/emu src/test.bin
 emu/target/release/emu --trace-inst --trace-regs --trace-mem --load-addr 0x0100 <file.bin>
+emu/target/release/emu --dump-mem ram.bin <file.bin>   # write final RAM (0xF000 words, native endian) on halt
 ```
 
 ## 5. Assembler Pipeline

@@ -32,6 +32,22 @@ $(ALU_TEST): alu.v alu_test.cpp
 alu-test: $(ALU_TEST)
 	./$(ALU_TEST)
 
+# differential check: run programs on the emulator and the RTL, compare RAM images
+CHECK_PROGS := isatest test
+EMU := ../emu/target/release/emu
+
+check: $(SIMULATOR)
+	@for p in $(CHECK_PROGS); do \
+		$(MAKE) -s -C ../src $$p.hex $$p.bin; \
+		$(EMU) ../src/$$p.bin --dump-mem $(BUILD)/$$p.emu.mem > /dev/null; \
+		./$(SIMULATOR) -im ../src/$$p.hex -om $(BUILD)/$$p.rtl.mem; \
+		if cmp -n 122880 $(BUILD)/$$p.emu.mem $(BUILD)/$$p.rtl.mem; then \
+			echo "$$p: RTL matches emulator"; \
+		else \
+			echo "$$p: MISMATCH"; exit 1; \
+		fi; \
+	done
+
 sim: $(SIMULATOR) $(BUILD)/test.hex
 	./$(SIMULATOR) -im $(BUILD)/test.hex
 
@@ -42,7 +58,7 @@ $(BUILD)/test.hex: ../src/test.hex
 	mkdir -p $(dir $@)
 	ln -f $< $@
 
-.PHONY: vcd wave sim alu-test
+.PHONY: vcd wave sim alu-test check
 
 vcd: $(TESTBENCH)
 	cd $(BUILD); \

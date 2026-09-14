@@ -30,34 +30,34 @@
 #include <verilated_vcd_c.h>
 #include "svdpi.h"
 
-#define MEMTRACE 0
-
 static uint16_t memory[65536];
 
 static uint64_t now = 0;
+static bool memtrace = false;
 
-extern "C" void dpi_mem_write(const svLogicVecVal* i, const svLogicVecVal* addr, const svLogicVecVal* data)
+extern "C" void dpi_mem_write(const svLogicVecVal* i, const svLogicVecVal* addr, const svLogicVecVal* data, const svLogicVecVal* be)
 {
-    int addr_val = addr->aval;
-    int data_val = data->aval;
-    memory[addr_val] = data_val;
+    int addr_val = addr->aval & 0xffff;
+    int data_val = data->aval & 0xffff;
+    int be_val = be->aval & 3;
+    uint16_t old = memory[addr_val];
+    uint16_t mask = (be_val & 1 ? 0x00ff : 0) | (be_val & 2 ? 0xff00 : 0);
+    memory[addr_val] = (old & ~mask) | (data_val & mask);
 
-#if MEMTRACE
-    int i_val = i->aval;
-    printf("%lu W %d: addr 0x%04x, data 0x%04x\n", now, i_val, addr_val, data_val);
-#endif
+    if (memtrace) {
+        fprintf(stderr, "%lu W %d: addr 0x%04x, data 0x%04x, be %d\n", now, i->aval, addr_val, data_val, be_val);
+    }
 }
 
 extern "C" void dpi_mem_read(const svLogicVecVal* i, const svLogicVecVal* addr, svLogicVecVal* data)
 {
-    int addr_val = addr->aval;
+    int addr_val = addr->aval & 0xffff;
     data->aval = memory[addr_val];
     data->bval = 0;
 
-#if MEMTRACE
-    int i_val = i->aval;
-    printf("%lu R %d: addr 0x%04x, data 0x%04x\n", now, i_val, addr_val, data->aval);
-#endif
+    if (memtrace) {
+        fprintf(stderr, "%lu R %d: addr 0x%04x, data 0x%04x\n", now, i->aval, addr_val, data->aval);
+    }
 }
 
 int main(int argc, char **argv) {
@@ -79,6 +79,10 @@ int main(int argc, char **argv) {
             fprintf(stderr,"error: no trace support\n");
             return -1;
 #endif
+        } else if (!strcmp(argv[1], "-tm")) {
+            memtrace = true;
+            argv += 1;
+            argc -= 1;
         } else if (!strcmp(argv[1], "-im")) {
             if (argc < 3) {
                 fprintf(stderr, "error: -im requires argument\n");

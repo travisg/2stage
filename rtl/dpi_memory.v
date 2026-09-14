@@ -31,6 +31,7 @@ module dpi_memory (
     output reg [DWIDTH-1:0] rdata,
 
     input we,
+    input [1:0] be,
     input [AWIDTH-1:0] waddr,
     input [DWIDTH-1:0] wdata
 );
@@ -38,7 +39,7 @@ parameter AWIDTH = 16;
 parameter DWIDTH = 16;
 parameter INSTANCE = 0;
 
-import "DPI-C" function void dpi_mem_write(input integer i, input integer addr, input integer data);
+import "DPI-C" function void dpi_mem_write(input integer i, input integer addr, input integer data, input integer be);
 import "DPI-C" function void dpi_mem_read(input integer i, input integer addr, output integer data);
 
 /* The DPI read lands in a temporary and is registered with a nonblocking
@@ -49,7 +50,7 @@ integer rdata_tmp;
 
 always_ff @(posedge clk) begin
     if (we) begin
-        dpi_mem_write(INSTANCE, { 16'b0, waddr }, { 16'b0, wdata });
+        dpi_mem_write(INSTANCE, { 16'b0, waddr }, { 16'b0, wdata }, { 30'b0, be });
     end
 
     if (re) begin

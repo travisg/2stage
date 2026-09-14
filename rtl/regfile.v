@@ -70,7 +70,7 @@ end
 always_ff @(posedge clk) begin
     if (rst) begin
         for (int i = 1; i < 2**RADDRWIDTH; i++)
-            r[i] = 0;
+            r[i] <= 0;
     end else begin
         if (we && waddr != 0) begin
             r[waddr] <= wdata;

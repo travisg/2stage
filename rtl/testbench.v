@@ -42,6 +42,7 @@ wire [15:0] wdata;
 wire [15:0] rdata;
 wire re;
 wire we;
+wire [1:0] be;
 
 cpu cpu0(
     .clk(clk),
@@ -51,7 +52,8 @@ cpu cpu0(
     .rdata(rdata),
     .wdata(wdata),
     .re(re),
-    .we(we)
+    .we(we),
+    .be(be)
 );
 
 memory mem(
@@ -64,7 +66,8 @@ memory mem(
 
     .waddr(addr),
     .wdata(wdata),
-    .we(we)
+    .we(we),
+    .be(be)
 );
 
 /*

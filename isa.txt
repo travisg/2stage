@@ -157,8 +157,9 @@ pop  <reglist> (post-increment on pop)
     r0 in the list: push stores a zero word (a pre-cleared slot), pop discards a word.
 
     r7 in the list: all transfers use the instruction's internal address counter.
-    push stores r7's value from before the push started; pop writes the loaded value
-    to r7 after the last transfer, discarding the auto-incremented address.
+    push stores r7's value from before the push started and still leaves r7 pointing
+    at the new top of stack; pop writes the loaded value to r7 after the last
+    transfer, discarding the auto-incremented address.
 
     A function that clobbers r6 pushes it on entry and pops pc on exit.
 

@@ -22,7 +22,16 @@
  */
 `timescale 1ns/1ns
 
-
+/*
+ * Two stage cpu: stage 1 fetches, stage 2 decodes and executes, taking extra
+ * cycles through a small state machine for two-word instructions, memory
+ * access, taken branches and push/pop transfer lists.
+ *
+ * Programmer's model (isa.txt): r0 reads as zero, r7 is the stack pointer used
+ * by push/pop, r6 is the link register written by jal #simm11. pc and cr are
+ * the special registers reachable through the 110is b mode; pc is only written
+ * by b<cond>, jal and pop, and cr as a destination is only written by addnw.
+ */
 module cpu(
     input clk,
     input rst,
@@ -31,12 +40,11 @@ module cpu(
     input  [DWIDTH-1:0] rdata,
     output logic [DWIDTH-1:0] wdata,
     output re,
-    output we
+    output we,
+    output logic [1:0] be
 );
 
 localparam IADDRWIDTH = 16;
-localparam IWIDTH = 16;
-localparam DADDRWIDTH = 16;
 localparam DWIDTH = 16;
 
 /* shared address bus */
@@ -83,395 +91,358 @@ always_ff @(posedge clk) begin
     s1_ifetch_valid <= ifetch_bus_cycle;
 end
 
-always begin
-    //$display("S1: pc %x, pc_next %x, ir %x", pc, pc_next, ir);
-end
-
 /* second stage */
 reg [IADDRWIDTH-1:0] ir = 0;
 reg [15:0] mem_immediate;
-
 logic [15:0] mem_immediate_next;
 
-/* special registers */
-reg [15:0] reg_lr;
-reg [15:0] reg_sp;
-reg [3:0]  reg_cc;
+/* While stage 2 holds an instruction, pc is the address of the word after it,
+ * which is what pc reads as when used as an operand. */
 
-logic [15:0] reg_lr_next;
-logic [15:0] reg_sp_next;
-logic [3:0]  reg_cc_next;
+/* control register: NZCV in [15:12], control byte in [7:0] */
+reg [15:0] reg_cr;
+logic [15:0] reg_cr_next;
 
-wire reg_cc_n = reg_cc[3];
-wire reg_cc_z = reg_cc[2];
-wire reg_cc_c = reg_cc[1];
-wire reg_cc_v = reg_cc[0];
+wire reg_cc_n = reg_cr[15];
+wire reg_cc_z = reg_cr[14];
+wire reg_cc_c = reg_cr[13];
+wire reg_cc_v = reg_cr[12];
+
+/* push/pop transfer state: the remaining list (r0..r7, cr, pc as bits 0-9),
+ * the running address, the popped pc, and whether r7 gets the final address */
+reg [9:0] xfer_list;
+reg [15:0] xfer_addr;
+reg [15:0] xfer_pc;
+reg xfer_sp_wb;
+reg xfer_pc_wb;
+logic [9:0] xfer_list_next;
+logic [15:0] xfer_addr_next;
+logic [15:0] xfer_pc_next;
+logic xfer_sp_wb_next;
+logic xfer_pc_wb_next;
 
 /* decoder */
 wire [4:0] op = ir[15:11];
-wire [3:0] alu_op = ir[14:11];
+wire [3:0] alu_op_field = ir[14:11];
 wire [2:0] reg_d = ir[10:8];
 wire [2:0] reg_a = ir[7:5];
-wire [1:0] reg_b_addr_mode = ir[4:3];
 wire [2:0] reg_b = ir[2:0];
-wire [15:0] reg_b_imm = ir[3] ? { 12'b111111111111, ir[3:0] } : { 12'b0, ir[3:0] };
-wire is_load = (op == 5'b01100);
-wire is_store = (op == 5'b01101);
 
-    /* short branches */
+    /* op classes */
+wire is_alu = (op[4:3] == 2'b00) || (op[4:2] == 3'b010);   /* 00000 - 01011 */
+wire is_shift = (op[4:2] == 3'b010);                        /* 01000 - 01011 */
+wire is_jal = (op == 5'b01100);
+wire is_jal_short = (op == 5'b01101);
+wire is_pop = (op == 5'b01110);
+wire is_push = (op == 5'b01111);
+wire is_branch = (op[4:3] == 2'b10);
+wire is_mem = (op[4:3] == 2'b11) && (op[2:1] != 2'b11);      /* 11000 - 11101 */
+wire mem_byte = op[2];                                      /* 1110L: L in bit 0 */
+wire mem_store = mem_byte ? op[0] : op[1];                  /* 110LM: L in bit 1 */
+wire mem_special_base = is_mem && !mem_byte && op[0];       /* [sp|pc + #imm7] */
+wire is_alu_format = is_alu || is_jal || (is_mem && !mem_special_base);
+
+    /* b field modes for alu format ops */
+wire b_is_imm4 = !ir[4];
+wire b_is_reg = (ir[4:3] == 2'b10) && (reg_b != 3'd0);
+wire b_is_imm16 = (ir[4:0] == 5'b10000);
+wire b_is_special = (ir[4:2] == 3'b110);
+wire b_special_i = ir[1];
+wire b_special_s = ir[0];
+wire a_special = b_is_special && !b_special_s;
+wire d_special = b_is_special && b_special_s;
+wire needs_imm16 = is_alu_format && (b_is_imm16 || (b_is_special && b_special_i));
+wire [15:0] imm4 = is_shift ? { 12'b0, ir[3:0] } : { {12{ir[3]}}, ir[3:0] };
+
+    /* branches: 10 CCCC oooooooooo, and crset/crclr in the nv block */
 wire [3:0] branch_cc = ir[13:10];
-wire [15:0] branch_short_offset = ir[9] ? { 6'b111111, ir[9:0] } : { 6'b0, ir[9:0] };
-    /* long or register branches */
-wire branch_link = ir[9];
-wire branch_reg_special = ir[3];
-wire [2:0] branch_reg = reg_b;
+wire [15:0] branch_offset = { {6{ir[9]}}, ir[9:0] };
+wire is_cr_mask = is_branch && (branch_cc == 4'b1111) && !ir[9];
+wire cr_mask_set = ir[8];
+wire [7:0] cr_mask = ir[7:0];
+
+    /* jal #simm11 */
+wire [15:0] jal_short_offset = { {5{ir[10]}}, ir[10:0] };
 
 logic [15:0] reg_a_out;
 logic [15:0] reg_b_out;
-logic [15:0] reg_d_out;
+logic [15:0] reg_c_out;
+logic [2:0] raddr_a;
+logic [2:0] raddr_c;
+logic [3:0] alu_op;
 logic [15:0] alu_a_in;
 logic [15:0] alu_b_in;
 logic [15:0] alu_result;
 logic [3:0] alu_cc;
 logic do_reg_writeback;
+logic [2:0] writeback_addr;
 logic [15:0] writeback_result;
-logic reg_d_special;
 
-typedef enum logic [2:0] {
+typedef enum logic [3:0] {
     DECODE,
     IR_IMMEDIATE,
     LS1,
     LS2,
-    BRANCH_DELAY
+    BRANCH_DELAY,
+    XFER_PUSH,
+    XFER_POP_ADDR,
+    XFER_POP_DATA,
+    XFER_END1,
+    XFER_END2
 } state_t;
 state_t state = DECODE;
 state_t state_next;
 
+wire xfer_active = (state == XFER_PUSH) || (state == XFER_POP_ADDR) || (state == XFER_POP_DATA);
+
+/* push stores from the highest register down, pop loads from the lowest up */
+function automatic [3:0] highest_set(input [9:0] l);
+    highest_set = 4'd0;
+    for (int i = 0; i < 10; i++)
+        if (l[i]) highest_set = i[3:0];
+endfunction
+
+function automatic [3:0] lowest_set(input [9:0] l);
+    lowest_set = 4'd0;
+    for (int i = 9; i >= 0; i--)
+        if (l[i]) lowest_set = i[3:0];
+endfunction
+
+wire [3:0] xfer_k = (state == XFER_PUSH) ? highest_set(xfer_list) : lowest_set(xfer_list);
+wire [9:0] xfer_list_less_k = xfer_list & ~(10'd1 << xfer_k);
+
+/* operand selection: depends only on the instruction and register state, so the
+ * alu result can feed the state machine below without a combinational loop */
+always_comb begin
+    raddr_a = mem_special_base ? 3'd7 : reg_a;
+    raddr_c = xfer_active ? xfer_k[2:0] : ((is_push || is_pop) ? 3'd7 : reg_d);
+
+    alu_op = is_alu ? alu_op_field : 4'b0000;
+
+    if (mem_special_base) begin
+        alu_a_in = ir[7] ? pc : reg_a_out;
+        alu_b_in = { 9'b0, ir[6:0] };
+    end else begin
+        if (a_special) begin
+            case (reg_a)
+                3'd0: alu_a_in = pc;
+                3'd3: alu_a_in = reg_cr;
+                default: alu_a_in = 16'd0; /* unimplemented special register */
+            endcase
+        end else begin
+            alu_a_in = reg_a_out;
+        end
+
+        if (b_is_imm4)
+            alu_b_in = imm4;
+        else if (b_is_reg)
+            alu_b_in = reg_b_out;
+        else if (needs_imm16)
+            alu_b_in = mem_immediate;
+        else
+            alu_b_in = 16'd0; /* special with i = 0, b = r0, or a reserved mode */
+    end
+end
+
+/* memory operand: byte ops address bytes, the bus addresses words */
+wire [15:0] mem_ea = alu_result;
+wire [15:0] mem_word_addr = mem_byte ? { 1'b0, mem_ea[15:1] } : mem_ea;
+wire [15:0] mem_load_data = !mem_byte ? rdata :
+                            mem_ea[0] ? { 8'b0, rdata[15:8] } : { 8'b0, rdata[7:0] };
+
+/* value transferred by push for list entry k */
+logic [15:0] push_value;
+always_comb begin
+    case (xfer_k)
+        4'd8: push_value = reg_cr;
+        4'd9: push_value = pc;
+        default: push_value = reg_c_out;
+    endcase
+end
+
+logic cond_true;
+always_comb begin
+    case (branch_cc)
+        /* eq */ 4'b0000: cond_true = reg_cc_z;
+        /* ne */ 4'b0001: cond_true = !reg_cc_z;
+     /* cs|hs */ 4'b0010: cond_true = reg_cc_c;
+     /* cc|lo */ 4'b0011: cond_true = !reg_cc_c;
+        /* mi */ 4'b0100: cond_true = reg_cc_n;
+        /* pl */ 4'b0101: cond_true = !reg_cc_n;
+        /* vs */ 4'b0110: cond_true = reg_cc_v;
+        /* vc */ 4'b0111: cond_true = !reg_cc_v;
+        /* hi */ 4'b1000: cond_true = reg_cc_c && !reg_cc_z;
+        /* ls */ 4'b1001: cond_true = !reg_cc_c || reg_cc_z;
+        /* ge */ 4'b1010: cond_true = reg_cc_n == reg_cc_v;
+        /* lt */ 4'b1011: cond_true = reg_cc_n != reg_cc_v;
+        /* gt */ 4'b1100: cond_true = !reg_cc_z && (reg_cc_n == reg_cc_v);
+        /* le */ 4'b1101: cond_true = reg_cc_z || (reg_cc_n != reg_cc_v);
+        /* al */ 4'b1110: cond_true = 1;
+        /* nv */ 4'b1111: cond_true = 0;
+    endcase
+end
+
 always_comb begin
     state_next = state;
     mem_immediate_next = mem_immediate;
-    reg_cc_next = reg_cc;
-    reg_lr_next = reg_lr;
-    reg_sp_next = reg_sp;
-
-    reg_d_special = 1'bX;
+    reg_cr_next = reg_cr;
+    xfer_list_next = xfer_list;
+    xfer_addr_next = xfer_addr;
+    xfer_pc_next = xfer_pc;
+    xfer_sp_wb_next = xfer_sp_wb;
+    xfer_pc_wb_next = xfer_pc_wb;
 
     s2_pc_next = 16'bX;
-    alu_a_in = 16'bX;
-    alu_b_in = 16'bX;
-
     s2_to_s1_take_branch = 0;
     s2_to_s1_stall = 0;
 
     do_reg_writeback = 0;
+    writeback_addr = reg_d;
     writeback_result = 16'bX;
 
     load_active = 0;
     store_active = 0;
     wdata = 16'bX;
+    be = 2'b11;
     load_store_address = 16'bX;
 
-    casez (op)
-    5'b10???: begin // branches
-        if (branch_cc != 4'b1111) begin
-            // short conditional branch
-            case (state)
-                DECODE: begin
-                    // compute target
-                    s2_pc_next = pc + branch_short_offset;
-
-                    // check conditions
-                    case (branch_cc)
-                        /* eq */ 4'b0000: s2_to_s1_take_branch = reg_cc_z;
-                        /* ne */ 4'b0001: s2_to_s1_take_branch = !reg_cc_z;
-                     /* cs|hs */ 4'b0010: s2_to_s1_take_branch = reg_cc_c;
-                     /* cc|lo */ 4'b0011: s2_to_s1_take_branch = !reg_cc_c;
-                        /* mi */ 4'b0100: s2_to_s1_take_branch = reg_cc_n;
-                        /* pl */ 4'b0101: s2_to_s1_take_branch = !reg_cc_n;
-                        /* vs */ 4'b0110: s2_to_s1_take_branch = reg_cc_v;
-                        /* vc */ 4'b0111: s2_to_s1_take_branch = !reg_cc_v;
-                        /* hi */ 4'b1000: s2_to_s1_take_branch = reg_cc_c && !reg_cc_z;
-                        /* ls */ 4'b1001: s2_to_s1_take_branch = !reg_cc_c || reg_cc_z;
-                        /* ge */ 4'b1010: s2_to_s1_take_branch = reg_cc_n == reg_cc_v;
-                        /* lt */ 4'b1011: s2_to_s1_take_branch = reg_cc_n != reg_cc_v;
-                        /* gt */ 4'b1100: s2_to_s1_take_branch = !reg_cc_z && (reg_cc_n == reg_cc_v);
-                        /* le */ 4'b1101: s2_to_s1_take_branch = reg_cc_z || (reg_cc_n != reg_cc_v);
-                        /* al */ 4'b1110: s2_to_s1_take_branch = 1;
-                        /* nv */ 4'b1111: s2_to_s1_take_branch = 0;
-                    endcase
-
-                    // wait one cycle, consuming the instruction the fetcher has already grabbed
-                    if (s2_to_s1_take_branch) begin
-                        state_next = BRANCH_DELAY;
-                    end
-                end
-                BRANCH_DELAY: begin
-                    state_next = DECODE;
-                end
-                default: ;
-            endcase
-        end else if (branch_reg_special | branch_reg != 0) begin
-            // cc is 1111 and target reg is !0 or bit 3 is set (special register), register branch
-            case (state)
-                DECODE: begin
-                    if (branch_reg_special) begin
-                        case (branch_reg)
-                            3'd0: s2_pc_next = pc;
-                            3'd1: s2_pc_next = reg_lr;
-                            3'd2: s2_pc_next = reg_sp;
-                            default: s2_pc_next = pc; // XXX should be undefined
-                        endcase
-                    end else begin
-                        // plain register target
-                        s2_pc_next = reg_b_out;
-                    end
-
-                    // take the branch always
-                    s2_to_s1_take_branch = 1;
-
-                    // wait one cycle, consuming the instruction the fetcher has already grabbed
-                    state_next = BRANCH_DELAY;
-
-                    // handle bl
-                    if (branch_link) begin
-                       reg_lr_next = pc;
-                    end
-                end
-                BRANCH_DELAY: begin
-                    state_next = DECODE;
-                end
-                default: ;
-            endcase
+    case (state)
+    DECODE, IR_IMMEDIATE: begin
+        if (state == DECODE && needs_imm16) begin
+            // the b operand is the next word; wait one cycle for it to arrive from stage 1
+            state_next = IR_IMMEDIATE;
+            mem_immediate_next = s1_ifetch;
         end else begin
-            // cc is 1111 and target reg is 0, load the 16bit immediate in the next instruction word
-            case (state)
-                DECODE: begin
-                    // wait one cycle for the next word of data from stage1 instruction fetcher
-                    state_next = IR_IMMEDIATE;
-                    mem_immediate_next = s1_ifetch;
-                end
-                IR_IMMEDIATE: begin
-                    // add the 16 bit immediate to pc
-                    s2_pc_next = pc + mem_immediate;
+            state_next = DECODE;
 
-                    // take the branch always
-                    s2_to_s1_take_branch = 1;
-
-                    // wait one cycle, consuming the instruction the fetcher has already grabbed
-                    state_next = BRANCH_DELAY;
-
-                    // handle bl
-                    if (branch_link) begin
-                       reg_lr_next = pc;
-                    end
-                end
-                BRANCH_DELAY: begin
-                    state_next = DECODE;
-                end
-                default: ;
-            endcase
-        end
-    end // branch op
-    5'b00???,
-    5'b010??: begin // alu op
-        alu_a_in = reg_a_out;
-        writeback_result = alu_result;
-
-        // handle the 2nd operand
-        casez (reg_b_addr_mode)
-            2'b0?: begin // 4 bit signed immediate
-                alu_b_in = reg_b_imm;
-                do_reg_writeback = 1;
-                reg_cc_next = alu_cc;
-            end
-            2'b10: begin // register b
-                // normal case where Rb is treated as a register
-                alu_b_in = reg_b_out;
-                do_reg_writeback = 1;
-                reg_cc_next = alu_cc;
-            end
-            2'b11: begin // special b address
-                if (ir[2]) begin
-                    // The instruction wants us to load the next word in the
-                    // instruction stream as an immediate.
-                    case (state)
-                        DECODE: begin
-                            // wait one cycle for the next word of data from stage1 instruction fetcher
-                            state_next = IR_IMMEDIATE;
-                            mem_immediate_next = s1_ifetch;
-                        end
-                        IR_IMMEDIATE: begin
-                            // we've already waited a cycle, so go back to regular DECODE
-                            state_next = DECODE;
-                            alu_b_in = mem_immediate;
-                        end
-                        default: ;
-                    endcase
+            if (is_alu) begin
+                reg_cr_next[15:12] = alu_cc;
+                if (d_special) begin
+                    // msr: only addnw may write a special register, and only cr is writable
+                    if (alu_op_field == 4'b0000 && reg_d == 3'd3)
+                        reg_cr_next = alu_result;
                 end else begin
-                    alu_b_in = 16'd0;
-                end
-
-                // if we're at the last cycle of the instruction, decode the rest
-                if (state_next == DECODE) begin
                     do_reg_writeback = 1;
-                    reg_cc_next = alu_cc;
-                    if (ir[1]) begin
-                        // special d register
-                        do_reg_writeback = 0;
-                        case (reg_d)
-                            3'd1: reg_lr_next = alu_result;
-                            3'd2: reg_sp_next = alu_result;
-                            default: ; // XXX should be undefined
-                        endcase
-                    end
-                    if (ir[0]) begin
-                        // special a register
-                        case (reg_a)
-                            3'd0: alu_a_in = pc;
-                            3'd1: alu_a_in = reg_lr;
-                            3'd2: alu_a_in = reg_sp;
-                            3'd3: alu_a_in = { 12'd0, reg_cc };
-                            default: alu_a_in = 16'd0; // XXX should be undefined
-                        endcase
-                    end
+                    writeback_result = alu_result;
                 end
-            end
-        endcase
-    end // alu op
-
-    5'b0110?: begin // load/store op
-        alu_a_in = reg_a_out;
-        reg_d_special = 0;
-
-        // handle decoding the 2nd input operand
-        casez (reg_b_addr_mode)
-            2'b0?: begin // 4 bit signed immediate
-                alu_b_in = reg_b_imm;
-            end
-            2'b10: begin // register b
-                // normal case where Rb is treated as a register
-                alu_b_in = reg_b_out;
-            end
-            2'b11: begin // special b address
-                if (ir[2]) begin
-                    // The instruction wants us to load the next word in the
-                    // instruction stream as an immediate.
-                    case (state)
-                        DECODE: begin
-                            // wait one cycle for the next word of data from stage1 instruction fetcher
-                            state_next = IR_IMMEDIATE;
-                            mem_immediate_next = s1_ifetch;
-                        end
-                        IR_IMMEDIATE: begin
-                            // we've already waited a cycle, so go back to regular DECODE
-                            state_next = DECODE;
-                            alu_b_in = mem_immediate;
-                        end
-                        default: ;
-                    endcase
+            end else if (is_jal) begin
+                if (!d_special) begin
+                    do_reg_writeback = 1;
+                    writeback_result = pc;
+                    s2_pc_next = alu_result;
+                    s2_to_s1_take_branch = 1;
+                    state_next = BRANCH_DELAY;
+                end
+            end else if (is_jal_short) begin
+                do_reg_writeback = 1;
+                writeback_addr = 3'd6;
+                writeback_result = pc;
+                s2_pc_next = pc + jal_short_offset;
+                s2_to_s1_take_branch = 1;
+                state_next = BRANCH_DELAY;
+            end else if (is_branch) begin
+                if (is_cr_mask) begin
+                    reg_cr_next[7:0] = cr_mask_set ? (reg_cr[7:0] | cr_mask) : (reg_cr[7:0] & ~cr_mask);
+                end else if (cond_true) begin
+                    s2_pc_next = pc + branch_offset;
+                    s2_to_s1_take_branch = 1;
+                    // wait one cycle, consuming the instruction the fetcher has already grabbed
+                    state_next = BRANCH_DELAY;
+                end
+            end else if (is_mem) begin
+                // put the address (and data) on the bus, then refetch the displaced instruction word
+                load_store_address = mem_word_addr;
+                s2_to_s1_stall = 1;
+                state_next = LS1;
+                if (mem_store) begin
+                    store_active = 1;
+                    if (mem_byte) begin
+                        wdata = { reg_c_out[7:0], reg_c_out[7:0] };
+                        be = mem_ea[0] ? 2'b10 : 2'b01;
+                    end else begin
+                        wdata = reg_c_out;
+                    end
                 end else begin
-                    alu_b_in = 16'd0;
+                    load_active = 1;
                 end
-
-                // decode the d / a regs
-                if (ir[1]) begin
-                    // special d register
-                    reg_d_special = 1;
-                end
-
-                if (ir[0]) begin
-                    // special a register
-                    case (reg_a)
-                        3'd0: alu_a_in = pc;
-                        3'd1: alu_a_in = reg_lr;
-                        3'd2: alu_a_in = reg_sp;
-                        3'd3: alu_a_in = { 12'd0, reg_cc };
-                        default: alu_a_in = 16'd0; // XXX should be undefined
-                    endcase
+            end else if (is_push || is_pop) begin
+                xfer_list_next = { ir[10], ir[8], ir[7:0] };
+                xfer_addr_next = reg_c_out; /* r7 */
+                xfer_sp_wb_next = is_push || !ir[7]; /* a popped r7 keeps its loaded value */
+                xfer_pc_wb_next = is_pop && ir[10];
+                if ({ ir[10], ir[8], ir[7:0] } != 10'd0) begin
+                    s2_to_s1_stall = 1;
+                    state_next = is_push ? XFER_PUSH : XFER_POP_ADDR;
                 end
             end
-        endcase
-
-        // do the load/store state machine
-        if (is_load) begin
-            // load, start a 2 stage read operation
-            if (state_next != IR_IMMEDIATE) begin
-                case (state)
-                    IR_IMMEDIATE, DECODE: begin
-                        // put the address and data out on the bus, enter LS1 state
-                        state_next = LS1;
-
-                        load_store_address = alu_result;
-                        load_active = 1;
-                        s2_to_s1_stall = 1;
-                    end
-                    LS1: begin
-                        // do the register writeback, wait one more cycle for the instruction fetcher to catch up
-                        state_next = LS2;
-                        s2_to_s1_stall = 1;
-
-                        if (reg_d_special) begin
-                            case (reg_d)
-                                3'd0: ; // XXX implement pc load here
-                                3'd1: reg_lr_next = rdata;
-                                3'd2: reg_sp_next = rdata;
-                                3'd3: reg_cc_next = rdata[3:0];
-                                default: ; // XXX should be undefined
-                            endcase
-                        end else begin
-                            writeback_result = rdata;
-                            do_reg_writeback = 1;
-                        end
-                    end
-                    LS2: begin
-                        // if rdata is ready, we can move on to the next instruction
-                        state_next = DECODE;
-                    end
-                    default: ;
-                endcase
-            end
-        end else begin
-            // store, dump the result on the bus
-            if (state_next != IR_IMMEDIATE) begin
-                case (state)
-                    IR_IMMEDIATE, DECODE: begin
-                        // put the address and data out on the bus
-                        state_next = LS1;
-                        load_store_address = alu_result;
-                        store_active = 1;
-                        s2_to_s1_stall = 1;
-                        if (reg_d_special) begin
-                            case (reg_d)
-                                3'd0: wdata = pc;
-                                3'd1: wdata = reg_lr;
-                                3'd2: wdata = reg_sp;
-                                3'd3: wdata = { 12'd0, reg_cc };
-                                default: ; // XXX should be undefined
-                            endcase
-                        end else begin
-                            wdata = reg_d_out;
-                        end
-                    end
-                    LS1: begin
-                        state_next = LS2;
-                        s2_to_s1_stall = 1;
-                    end
-                    LS2: begin
-                        state_next = DECODE;
-                    end
-                    default: ;
-                endcase
-            end
-
-            // based on us being in LS1 the next cycle, put the read address out on the bus
-            if (state_next == LS1) begin
-            end
+            // anything else is a reserved encoding and executes as a nop
         end
     end
-    5'b0111?: begin // push/pop op
+    LS1: begin
+        // load data is on the bus; the fetcher re-issues the displaced instruction fetch
+        s2_to_s1_stall = 1;
+        state_next = LS2;
+        if (!mem_store) begin
+            do_reg_writeback = 1;
+            writeback_result = mem_load_data;
+        end
     end
-    5'b11???: begin // undefined
+    LS2: begin
+        state_next = DECODE;
     end
+    BRANCH_DELAY: begin
+        state_next = DECODE;
+    end
+    XFER_PUSH: begin
+        s2_to_s1_stall = 1;
+        load_store_address = xfer_addr - 16'd1;
+        store_active = 1;
+        wdata = push_value;
+        xfer_addr_next = xfer_addr - 16'd1;
+        xfer_list_next = xfer_list_less_k;
+        state_next = (xfer_list_less_k == 10'd0) ? XFER_END1 : XFER_PUSH;
+    end
+    XFER_POP_ADDR: begin
+        s2_to_s1_stall = 1;
+        load_store_address = xfer_addr;
+        load_active = 1;
+        state_next = XFER_POP_DATA;
+    end
+    XFER_POP_DATA: begin
+        s2_to_s1_stall = 1;
+        case (xfer_k)
+            4'd8: reg_cr_next = rdata;
+            4'd9: xfer_pc_next = rdata;
+            default: begin
+                do_reg_writeback = 1;
+                writeback_addr = xfer_k[2:0];
+                writeback_result = rdata;
+            end
+        endcase
+        xfer_addr_next = xfer_addr + 16'd1;
+        xfer_list_next = xfer_list_less_k;
+        state_next = (xfer_list_less_k == 10'd0) ? XFER_END1 : XFER_POP_ADDR;
+    end
+    XFER_END1: begin
+        // r7 takes the final address unless it was itself in the list; a popped pc
+        // redirects the fetcher, otherwise the displaced instruction word is refetched
+        if (xfer_sp_wb) begin
+            do_reg_writeback = 1;
+            writeback_addr = 3'd7;
+            writeback_result = xfer_addr;
+        end
+        if (xfer_pc_wb) begin
+            s2_pc_next = xfer_pc;
+            s2_to_s1_take_branch = 1;
+        end else begin
+            s2_to_s1_stall = 1;
+        end
+        state_next = XFER_END2;
+    end
+    XFER_END2: begin
+        state_next = DECODE;
+    end
+    default: state_next = DECODE;
     endcase
 end
 
@@ -480,9 +451,12 @@ always_ff @(posedge clk) begin
         ir <= 0;
         state <= DECODE;
         mem_immediate <= 0;
-        reg_cc <= 0;
-        reg_lr <= 0;
-        reg_sp <= 0;
+        reg_cr <= 0;
+        xfer_list <= 0;
+        xfer_addr <= 0;
+        xfer_pc <= 0;
+        xfer_sp_wb <= 0;
+        xfer_pc_wb <= 0;
     end else begin
         // fetch the next instruction from stage 1
         if (state_next == DECODE) begin
@@ -494,9 +468,12 @@ always_ff @(posedge clk) begin
         end
         state <= state_next;
         mem_immediate <= mem_immediate_next;
-        reg_cc <= reg_cc_next;
-        reg_lr <= reg_lr_next;
-        reg_sp <= reg_sp_next;
+        reg_cr <= reg_cr_next;
+        xfer_list <= xfer_list_next;
+        xfer_addr <= xfer_addr_next;
+        xfer_pc <= xfer_pc_next;
+        xfer_sp_wb <= xfer_sp_wb_next;
+        xfer_pc_wb <= xfer_pc_wb_next;
     end
 end
 
@@ -505,17 +482,17 @@ regfile regs(
     .clk(clk),
     .rst(rst),
 
-    .raddr_a(reg_a),
+    .raddr_a(raddr_a),
     .rdata_a(reg_a_out),
 
     .raddr_b(reg_b),
     .rdata_b(reg_b_out),
 
-    .raddr_c(reg_d),
-    .rdata_c(reg_d_out),
+    .raddr_c(raddr_c),
+    .rdata_c(reg_c_out),
 
     .we(do_reg_writeback),
-    .waddr(reg_d),
+    .waddr(writeback_addr),
     .wdata(writeback_result)
 );
 
@@ -525,7 +502,7 @@ alu alu(
     .a(alu_a_in),
     .b(alu_b_in),
     .result(alu_result),
-    .cc_in(reg_cc),
+    .cc_in(reg_cr[15:12]),
     .cc_out(alu_cc)
 );
 

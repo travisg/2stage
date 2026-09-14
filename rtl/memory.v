@@ -31,6 +31,7 @@ module memory (
     output reg [DWIDTH-1:0] rdata,
 
     input we,
+    input [1:0] be,
     input [AWIDTH-1:0] waddr,
     input [DWIDTH-1:0] wdata
 );
@@ -53,7 +54,8 @@ end
 /* zero out or register the read */
 always_ff @(posedge clk) begin
     if (we) begin
-        mem[waddr] <= wdata;
+        if (be[0]) mem[waddr][7:0] <= wdata[7:0];
+        if (be[1]) mem[waddr][15:8] <= wdata[15:8];
     end
 
     if (re) begin
