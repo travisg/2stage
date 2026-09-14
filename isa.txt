@@ -76,6 +76,13 @@ OOOOO DDD AAA bbbbb
     rule still applies with s = 0, so `addnw r0, cr, #0` is a nop; there is no way to
     move directly between two special registers in one instruction.
 
+    Writers of special registers are restricted so that hardware has one path each:
+      - pc is written only by b<cond>, jal and pop. A special-d write to pc (s = 1
+        with D = 0) is reserved.
+      - Only addnw may take a special register as d (this is msr). Any other alu op
+        with s = 1 is reserved, so cr never has two writers (the flag update and the
+        d write) in one instruction.
+
 jal (jump and link):
     The general form uses the alu format and all of its b modes:
 
@@ -122,6 +129,10 @@ load/store ops:
     (little-endian within the word). ldrb zero extends into d; strb writes d[7:0] into
     the selected byte and leaves the other byte unchanged. Bytes are reachable in the
     low 32K words. A word pointer becomes a byte pointer with lsl #1.
+
+    strb is a byte-enabled write on the bus, not a read-modify-write, so it has no read
+    side effect. Byte access to memory-mapped I/O is undefined unless the device
+    documents it.
 
 push/pop ops:
 11111 10000000000
