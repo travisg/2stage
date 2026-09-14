@@ -1,6 +1,6 @@
 use clap::Parser;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 
 mod bus;
 mod cpu;
@@ -30,6 +30,10 @@ struct Args {
     /// Enable CPU register state tracing
     #[arg(long)]
     trace_regs: bool,
+
+    /// Write the final RAM contents (0xF000 words, native endian) to this file on exit
+    #[arg(long)]
+    dump_mem: Option<String>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -66,6 +70,13 @@ fn main() -> anyhow::Result<()> {
     // Run emulator loop
     while cpu.step() {
         // Run until instruction decoding fails, invalid opcode, or branch to self
+    }
+
+    if let Some(path) = args.dump_mem {
+        let mut out = File::create(&path)?;
+        let words = &cpu.bus.memory;
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
+        out.write_all(&bytes)?;
     }
 
     Ok(())
