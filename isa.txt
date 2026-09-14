@@ -1,14 +1,19 @@
 registers
 8 registers
 r0 == zero (writes to r0 are silently discarded)
+r6 == link register by convention (jal #simm11 writes it in hardware; the general
+      jal form may link to any register)
+r7 == sp, the stack pointer (push/pop use it; otherwise an ordinary register)
 condition reg NZCV
 
-arch registers (only visible to specific instructions):
+special regs (only reachable through the 110is b-mode escape):
 pc  (special reg 0)
-lr  (special reg 1)
-sp  (special reg 2)
 cr  (special reg 3) - condition register NZCV (bottom 4 bits), future generic control register
-special reg 4-7 unused, future expansion: interrupt control, memory management, etc.
+special reg 1, 2, 4-7 unused, future expansion: interrupt state (saved pc/cr, vector base,
+banked interrupt sp), memory management, etc.
+
+When pc is read as an operand it yields the address of the instruction following the
+current one (A + 1 for a one-word instruction, A + 2 when the next word is an operand).
 
 ops (top 5 bits):
 00000 - addnw:     d = a + b (no cc writeback / silent add)
@@ -28,15 +33,22 @@ ops (top 5 bits):
 
 Note: condition flags not explicitly listed above, such as V for shifts, are preserved unchanged
 
-01100 - ldr : d = memory(a + b)
-01101 - str : memory(a + b) = d
+01100 - jal : d = next_pc; pc = a + b (no cc writeback, see below)
+01101 - jal #simm11 : r6 = next_pc; pc = next_pc + simm11 (see below)
 
 01110 - pop  : pop a list of regs from stack
 01111 - push : push a list of regs on stack
 
 10xxx - branch (see below)
 
-11xxx - unused
+11000 - ldr  : d = memory(a + b)
+11001 - ldr  : d = memory(sp|pc + imm7)
+11010 - str  : memory(a + b) = d
+11011 - str  : memory(sp|pc + imm7) = d
+11100 - ldrb : d = byte(a + b), zero extended
+11101 - strb : byte(a + b) = d[7:0]
+11110 - unused (reserved for multiply)
+11111 - unused (reserved for divide)
 
 alu ops:
 11111 100 000 00000
@@ -46,37 +58,86 @@ OOOOO DDD AAA bbbbb
 
     b addressing mode:
               0XXXX - immediate (4 bit signed, except for shifts which use unsigned)
-              10BBB - register (3 bit BBB)
-              11ida - special switches that affect the d, a, and b slot
+              10BBB - register (3 bit BBB, BBB != 0)
+              10000 - b is a 16 bit immediate stored in the next word
+              110is - special register access
+                s bit:
+                    0: A field selects a special register (read)
+                    1: D field selects a special register (write)
                 i bit:
-                    b is stored in next word (otherwise b is immediate 0)
-                d bit:
-                    is D reg normal or special
-                a bit:
-                    is A reg normal or special
+                    0: b is immediate 0
+                    1: b is a 16 bit immediate stored in the next word
+              111xx - unused
+
+    Special access is the only way to read or write pc/cr as data. The d = r0 sink
+    rule still applies with s = 0, so `addnw r0, cr, #0` is a nop; there is no way to
+    move directly between two special registers in one instruction.
+
+jal (jump and link):
+    The general form uses the alu format and all of its b modes:
+
+        jal d, a, b     d = address of the following instruction; pc = a + b
+
+    No condition flags are written. With a = pc the target is pc-relative
+    (`jal r6, pc, #imm16`, 2 words); with d = r0 the link is discarded and jal is a
+    plain computed jump (`jal r0, rX, #0`). The s = 1 escape (d special) is reserved.
+
+    The short form is a one word pc-relative call that always links to r6:
+
+    11111 10000000000
+    54321 09876543210
+    -----------------
+    01101 ooooooooooo    jal #simm11
+
+        11 bit signed offset (-1024/1023) in words, relative to the address of the
+        following instruction (PC + 1). r6 = PC + 1.
 
 load/store ops:
-    memory is strictly 16-bit word-addressed.
-    use the same addressing modes as the alu ops
+    memory is 16-bit word-addressed. word accesses use the address directly.
 
-    ldr/str reg, [reg + reg]
-    ldr/str reg, [reg + imm]
+    general form (11000 ldr, 11010 str, 11100 ldrb, 11101 strb) uses the alu format and
+    all of its b modes, with d as the data register:
+
+        ldr/str   d, [a + b]
+        ldrb/strb d, [a + b]
+
+    special-base form (11001 ldr, 11011 str):
+
+    11111 100 0 0000000
+    54321 098 7 6543210
+    -------------------
+    OOOOO DDD S ooooooo
+
+        S: 0 = base is sp (r7), 1 = base is pc
+        ooooooo: 7 bit unsigned word offset (0-127)
+
+        ldr/str d, [sp + #imm7]
+        ldr/str d, [pc + #imm7]     (pc-relative literal pools)
+
+    byte access (ldrb/strb only): the effective address a + b is a 16 bit *byte*
+    address. word = ea >> 1, byte = ea & 1, and byte 0 of a word is its low 8 bits
+    (little-endian within the word). ldrb zero extends into d; strb writes d[7:0] into
+    the selected byte and leaves the other byte unchanged. Bytes are reachable in the
+    low 32K words. A word pointer becomes a byte pointer with lsl #1.
 
 push/pop ops:
 11111 10000000000
 54321 09876543210
 -----------------
-OOOOO PLSCrrrrrrr
+OOOOO P00Crrrrrrr
 
 push <reglist> (Full Descending: SP points to last occupied word, pre-decrement on push)
 pop  <reglist> (post-increment on pop)
 
-    PLSC bits select special registers to push/pop: P=pc, L=lr, S=sp, C=cr
-    register are push/pulled in order, low to high:
-        r1, r2, r3, r4, r5, r6, r7, cr, sp, lr, pc
+    rrrrrrr selects r1-r7, P and C select pc and cr. Bits 9:8 are reserved and must be
+    zero.
+    registers are pushed/pulled in order, low to high:
+        r1, r2, r3, r4, r5, r6, r7, cr, pc
 
-    It should be possible to return from a function by pushing lr on entry and popping pc on exit.
-    (Note on SP: pushing SP writes its original value before the push started. Popping SP overwrites the stack pointer with the loaded value, discarding the auto-incremented address).
+    A function that clobbers r6 pushes it on entry and pops pc on exit.
+    (Note on r7: pushing r7 writes its value from before the push started. Popping r7
+    overwrites the stack pointer with the loaded value, discarding the auto-incremented
+    address).
 
 branch ops:
 11 1111 0000000000
@@ -89,32 +150,19 @@ branch ops:
          Note: the offset is in words, not bytes.
          The offset is added to the PC after it has been incremented to point to the next instruction.
 
-    long unconditional branch (with link), uses nv conditional:
-10 1111 L000000rrr   - b(l) reg (target is absolute address in reg)
-10 1111 L000000000   - b(l) #16bit signed offset (next instruction word, relative to PC + 2)
-10 1111 L000001RRR   - b(l) special reg (only lr makes sense here, target is absolute address in reg)
-
-        L moves address of the next instruction into lr register (PC + 1 for register branch, PC + 2 for immediate branch)
-
-Note: without the L all of these could be synthesized with a movne to pc, consider making the L bit redundant for non linking branches.
-
-unused branch opcodes:
-10 1111
+    Longer and computed jumps and all calls are jal.
 
 unused:
-11 11110000000000
-54 32109876543210
------------------
-11 xxxxxxxxxxxxxx
+10 1111 xxxxxxxxxx  - the nv condition, 1024 encodings
 
 Expansion spaces:
-    1. Unused Opcodes (11xxx):
-        11 xxxxxxxxxxxxxx  -  All opcodes starting with 11 (11000 to 11111) are completely unused.
-        (This represents 1/4 of the total instruction space, i.e., 2^14 = 16,384 encodings)
-
-    2. Unused Branch Encodings (10 1111):
-        10 1111 L PPPPPP rrr  -  Where L is link bit (bit 9), PPPPPP (bits 8:3) is sub-opcode, and rrr (bits 2:0) is register.
-        - PPPPPP values 000010 to 111111 are completely unused.
+    1. Opcodes 11110 and 11111: two full alu-format slots, held for multiply and divide.
+    2. The 10 1111 block: a 10 bit payload, suited to no-operand or two-register ops
+       (interrupt return, wait-for-interrupt, halt).
+    3. b modes 111xx: four addressing modes usable by every alu-format op, including
+       jal and the general load/store forms (candidates: post-increment / pre-decrement).
+    4. Special registers 1, 2, 4-7.
+    5. push/pop bits 9:8.
 
 pseudo instructions:
     # Data Movement / Copies
@@ -125,6 +173,10 @@ pseudo instructions:
     movs d, a   - add d, a, #0 (if a is register)
     movs d, b   - add d, r0, b (if b is immediate or label)
     clr d       - addnw d, r0, #0
+    mrs d, s    - addnw d, s, #0 (s is a special register)
+    msr s, a    - addnw s, a, #0 (s is a special register, a is a register)
+    msr s, imm  - addnw s, r0, #imm
+    adr d, label - addnw d, pc, #offset (offset relative to the following instruction)
 
     # Arithmetic & Negation
     neg d, b    - sub d, r0, b
@@ -153,9 +205,11 @@ pseudo instructions:
     teq a, b    - xor r0, a, b
 
     # Control Flow & Branches
-    jmp target  - b target (unconditional short/long branch, target can be label, register, or immediate)
-    call target - bl target (unconditional branch with link, target can be label, register, or immediate)
-    ret         - b lr
+    jmp label   - b label if the offset fits in 10 bits, else jal r0, pc, #offset
+    jmp reg     - jal r0, reg, #0
+    call label  - jal #offset if the offset fits in 11 bits, else jal r6, pc, #offset
+    call reg    - jal r6, reg, #0
+    ret         - jal r0, r6, #0
 
 conditions (ARM style):
 0000 eq          Equal.                                                      Z==1
@@ -173,4 +227,4 @@ conditions (ARM style):
 1100 gt          Signed greater than.                                        (Z==0) && (N==V)
 1101 le          Signed less than or equal.                                  (Z==1) || (N!=V)
 1110 al          Always executed.
-1111 nv          never                                                       (use to signal long form branch)
+1111 nv          never                                                       (unused, reserved block)

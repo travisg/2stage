@@ -18,8 +18,8 @@ plus **`asm/`**, a custom Rust assembler, and **`src/`**, assembly programs.
 
 Key architectural facts:
 - **Data/Address width**: 16-bit **word-addressed** memory bus — addresses index 16-bit words, not bytes.
-- **Register File**: 8 general-purpose registers (`r0` through `r7`). `r0` is hardwired to zero (writes are discarded).
-- **Special Registers**: `pc` (program counter, special reg 0), `lr` (link register, special reg 1), `sp` (stack pointer, special reg 2), and `cr` (condition/control register, special reg 3).
+- **Register File**: 8 general-purpose registers (`r0` through `r7`). `r0` is hardwired to zero (writes are discarded), `r6` is the link register by convention (`jal #simm11` writes it), `r7` is the stack pointer (used by push/pop).
+- **Special Registers**: `pc` (program counter, special reg 0) and `cr` (condition/control register, special reg 3), reachable only through the `110is` b-mode escape. Slots 1, 2, 4-7 are free.
 - **Flags**: NZCV (Negative, Zero, Carry, Overflow) condition flags in the `cr` register.
 - **I/O**: UART mapped at word address `0xF000` (data) / `0xF001` (status).
 
