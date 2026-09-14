@@ -29,10 +29,10 @@ as the rationale. What was decided, and the ISA that results:
 
 Consequences that fall out:
 
-- **b-field reclaim proceeds** (it was gated on 1 and 2). pc-relative *long* forms
-  (`addnw rX, pc, #imm16`, `jal r6, pc, #imm16`) go away since a-special now forces
-  `b = 0`; far calls are absolute (`jal r6, r0, #imm16`), address-of-label is `mov rX,
-  #label`. Position independence is not a goal.
+- **b-field reclaim proceeds** (it was gated on 1 and 2), keeping the `i` bit on the
+  special modes. **Position independence is a requirement**, so the pc-relative long
+  forms stay: `jal r6, pc, #imm16` (far call) and `addnw rX, pc, #imm16` (`adr`) are
+  2 words via a-special + imm16. Four b-modes free rather than six.
 - **Register conventions:** r0 = zero, r6 = link, r7 = sp. Five free GPRs.
 - **push/pop** reglist covers r1–r7 (r7 keeps the existing "push writes the pre-push
   value, pop overwrites" rule); special bits shrink to `P` and `C`, two bits free.
@@ -64,8 +64,8 @@ b-field after the reclaim:
 0XXXX   imm4 (signed; unsigned for shifts)
 10BBB   reg, BBB != 0
 10000   imm16 in next word, normal regs
-1100s   special access, b = 0: s=0 a-special (read), s=1 d-special (write)
-1101x   free
+110is   special access: s=0 a-special (read), s=1 d-special (write)
+                        i=0 b = 0, i=1 b = imm16 in next word
 111xx   free
 ```
 
@@ -128,8 +128,8 @@ that `bl` cannot express. Density matches `bl` everywhere:
 
 - `jal r6, rX, #0` — 1 word (reg target, same as `bl rX`)
 - `jal r6, r0, #imm16` — 2 words, absolute (same as `bl #imm`)
-- `jal r6, pc, #imm16` — 2 words, pc-relative (same as `bl #imm`; dropped by the
-  b-field reclaim, which forces `b = 0` with a-special — far calls are absolute)
+- `jal r6, pc, #imm16` — 2 words, pc-relative (same as `bl #imm`; the
+  position-independent far call, which is why the reclaim keeps a-special + imm16)
 - `ret` stays `addnw pc, lr, #0` — 1 word
 
 **Optional second form: `jal #simm11`** — a one-word pc-relative call with ±1024-word
@@ -228,12 +228,14 @@ rows from that table:
   allocation one word (`sub r7, r7, #imm4`), a bonus no other option provides.
 - **lr = r6 convention** (jal world): `ret` becomes `addnw pc, r6` — d-special only.
 - **`jal` with `d = r0`** is a link-discarded computed jump, subsuming `mov pc, rX`.
-- **Memory-quadrant literal pools** (`ldr rX, [pc + #imm7]`) subsume `adr`-style
-  pc+imm16 address generation.
+- **Memory-quadrant literal pools** (`ldr rX, [pc + #imm7]`) cover the short-reach
+  `adr` cases.
 
 After the full program, the surviving escape customers are **cr** (flag save/restore,
-future interrupt handlers) and future special regs 4-7 — an mrs/msr-style pair:
-a-special read, d-special write, b always 0.
+future interrupt handlers), future special regs 4-7, and — because position
+independence is a requirement — **pc as a read operand with an imm16**: the far call
+`jal r6, pc, #imm16` and full-reach `adr`. So the escape becomes an mrs/msr-style pair
+that keeps its `i` bit: a-special or d-special, with b either 0 or the next word.
 
 One more free lunch: in register mode `10BBB`, `b = r0` is redundant (≡ imm `#0`), so
 `10000` can be redefined as "b = next-word imm16, normal regs" — absorbing the hot
@@ -244,12 +246,12 @@ shifts need the full unsigned 0-15 range.) The reclaimed layout:
 0XXXX   imm4                    (16)  unchanged
 10BBB   reg r1-r7               (7)   BBB != 0
 10000   imm16 in next word      (1)   was dead b=r0; replaces escape i=1, normal regs
-1100s   special access, b=0     (2)   s: a-special (read) / d-special (write)
-1101x   free                    (2)
+110is   special access          (4)   s: a-special (read) / d-special (write)
+                                      i: b = 0 / b = imm16 in next word
 111xx   free                    (4)
 ```
 
-**Six freed b-mode encodings**, usable across every ALU-format op — higher-leverage
+**Four freed b-mode encodings**, usable across every ALU-format op — higher-leverage
 space than opcode slots. Candidates to hold them for: post-increment / pre-decrement
 modes for the memory quadrant's general form (`ldr d, [rA]+`, the word-string enabler;
 caveat: base writeback plus load destination is two GPR writes, so it wants the
@@ -260,8 +262,8 @@ has.
 **Sequencing matters:** the reclaim is downstream of the first-classing decisions, not
 a move that can be made first — reclaiming `111xx` before committing to sp=r7 / jal
 would force re-expanding the escape. The only cheap step now is reserving the dead
-`11000`. Patterns like `add rX, sp, #imm16` are consciously accepted as either
-one-word (`imm4`) or synthesized via the imm16 mode once sp is a normal register.
+`11000`. Patterns like `add rX, sp, #imm16` are either one-word (`imm4`) or use the
+imm16 mode once sp is a normal register.
 
 ### Post-program budget: room for mul/div and interrupts
 
@@ -276,7 +278,7 @@ all landed:
 | ALU-format top-level slots (`OOOOO DDD AAA bbbbb`) | **0-1**       | mul/div — the pinch                    |
 | `10 1111` block (10-bit payload, 1024 enc.) | all of it            | reti/wfi/halt, or a 2-register format  |
 | special reg slots                          | 6 of 8 (only pc, cr used) | epc, saved cr, int status, ivec, banked isp |
-| b-mode encodings                           | 6 x every ALU-format op | addressing modes only                |
+| b-mode encodings                           | 4 x every ALU-format op | addressing modes only                |
 | push/pop `L`,`S` bits                      | 2                     | push/pop of epc / saved cr for nesting |
 
 The slot count is 0 because `11xxx` is fully consumed by `11 L B M` with the byte
