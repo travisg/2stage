@@ -1,15 +1,20 @@
-use crate::isa::{AType, Arg, Expr, IFormat, IFormatFlag, IType, Instruction, Reg, Stmt};
+use crate::isa::{
+    AType, Arg, Expr, IFormat, IFormatFlag, IType, Instruction, OP_JAL, OP_JAL_SHORT, Reg, Stmt,
+};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 
+// How an instruction's words are patched once the target expression is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FixupType {
     None,
-    ShortBranch,
-    LongBranch,
-    SymbolLong,
-    DataSymbolLong,
+    Abs16,     // op2 = target
+    PcRel16,   // op2 = target - (addr + 2)
+    PcRel7,    // op[6:0] = target - (addr + 1), 0..=127 (ldr/str [pc + #imm7])
+    Branch10,  // op[9:0] = target - (addr + 1), -512..=511 (b<cond>)
+    Jal11,     // op[10:0] = target - (addr + 1), -1024..=1023 (jal #simm11)
+    DataAbs16, // data[0] = target (.word sym)
 }
 
 #[derive(Debug, Clone)]
@@ -28,7 +33,6 @@ pub enum OutputData {
         op: u16,
         op2: u16,
         fixup_type: FixupType,
-        fixup_sym: Option<String>,
         fixup_expr: Option<Expr>,
     },
     Data {
@@ -56,6 +60,52 @@ impl OutputData {
     }
 }
 
+// Encoded instruction words plus the fixup that patches them once symbols resolve.
+struct Encoding {
+    op: u16,
+    op2: u16,
+    length: u16,
+    fixup_type: FixupType,
+    fixup_expr: Option<Expr>,
+}
+
+impl Encoding {
+    fn word(op: u16) -> Self {
+        Self {
+            op,
+            op2: 0,
+            length: 1,
+            fixup_type: FixupType::None,
+            fixup_expr: None,
+        }
+    }
+
+    fn words(op: u16, op2: u16) -> Self {
+        Self {
+            op,
+            op2,
+            length: 2,
+            fixup_type: FixupType::None,
+            fixup_expr: None,
+        }
+    }
+
+    fn fixup(op: u16, length: u16, fixup_type: FixupType, expr: &Expr) -> Self {
+        Self {
+            op,
+            op2: 0,
+            length,
+            fixup_type,
+            fixup_expr: Some(expr.clone()),
+        }
+    }
+}
+
+fn fits_signed(val: i32, bits: u32) -> bool {
+    let lim = 1 << (bits - 1);
+    (-lim..lim).contains(&val)
+}
+
 pub struct Codegen {
     pub cur_addr: u16,
     pub output: Vec<OutputData>,
@@ -74,38 +124,7 @@ impl Codegen {
     }
 
     pub fn eval_expr(&self, expr: &Expr) -> Result<i32, String> {
-        match expr {
-            Expr::Num(n) => Ok(*n),
-            Expr::Sym(sym) => {
-                if let Some(s) = self.symbols.get(sym) {
-                    if s.resolved {
-                        Ok(s.addr as i32)
-                    } else {
-                        Err(format!("Symbol '{}' not resolved yet", sym))
-                    }
-                } else {
-                    Err(format!("Symbol '{}' not found", sym))
-                }
-            }
-            Expr::Add(l, r) => Ok(self.eval_expr(l)? + self.eval_expr(r)?),
-            Expr::Sub(l, r) => Ok(self.eval_expr(l)? - self.eval_expr(r)?),
-            Expr::Mul(l, r) => Ok(self.eval_expr(l)? * self.eval_expr(r)?),
-            Expr::Div(l, r) => {
-                let denom = self.eval_expr(r)?;
-                if denom == 0 {
-                    Err("Divide by zero".to_string())
-                } else {
-                    Ok(self.eval_expr(l)? / denom)
-                }
-            }
-            Expr::Shl(l, r) => Ok(self.eval_expr(l)? << self.eval_expr(r)?),
-            Expr::Shr(l, r) => Ok(self.eval_expr(l)? >> self.eval_expr(r)?),
-            Expr::And(l, r) => Ok(self.eval_expr(l)? & self.eval_expr(r)?),
-            Expr::Or(l, r) => Ok(self.eval_expr(l)? | self.eval_expr(r)?),
-            Expr::Xor(l, r) => Ok(self.eval_expr(l)? ^ self.eval_expr(r)?),
-            Expr::Neg(v) => Ok(-self.eval_expr(v)?),
-            Expr::Not(v) => Ok(!self.eval_expr(v)?),
-        }
+        Self::eval_expr_with_symbols(&self.symbols, expr)
     }
 
     fn expr_has_symbol(expr: &Expr) -> bool {
@@ -165,13 +184,7 @@ impl Codegen {
 
     fn arg_to_string(&self, arg: &Arg) -> String {
         match arg {
-            Arg::Reg(r) => match r {
-                Reg::R(n) => format!("r{}", n),
-                Reg::Lr => "lr".to_string(),
-                Reg::Sp => "sp".to_string(),
-                Reg::Pc => "pc".to_string(),
-                Reg::Cr => "cr".to_string(),
-            },
+            Arg::Reg(r) => r.name(),
             Arg::Expr(e) => {
                 // Preserve symbol names in comments (Python assembler behavior).
                 if let Expr::Sym(s) = e {
@@ -187,7 +200,7 @@ impl Codegen {
         }
     }
 
-    fn ins_to_string(&self, ins: &Instruction) -> String {
+    fn ins_to_string(&self, ins: &Instruction, op: &IFormat) -> String {
         if ins.args.is_empty() {
             ins.name.clone()
         } else {
@@ -197,7 +210,11 @@ impl Codegen {
                 .map(|a| self.arg_to_string(a))
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("{} {}", ins.name, args_str)
+            if op.itype == IType::PushPop {
+                format!("{} {{{}}}", ins.name, args_str)
+            } else {
+                format!("{} {}", ins.name, args_str)
+            }
         }
     }
 
@@ -255,7 +272,7 @@ impl Codegen {
             match arg {
                 Arg::Expr(e) => {
                     if let Expr::Sym(s) = e {
-                        fixup_type = FixupType::DataSymbolLong;
+                        fixup_type = FixupType::DataAbs16;
                         fixup_sym = Some(s.clone());
                         string = format!(".word {}", s);
                         data.push(0);
@@ -331,425 +348,545 @@ impl Codegen {
         Ok(())
     }
 
-    fn add_instruction(&mut self, ins: &Instruction, op: &IFormat) -> Result<(), String> {
-        let mut i_op = op.opcode;
-        let mut i_op2 = 0;
-        let mut i_length = 1;
-        let mut fixup_type = FixupType::None;
-        let mut fixup_sym = None;
-        let mut fixup_expr: Option<Expr> = None;
+    // Alu format: OOOOO DDD AAA bbbbb. A symbolic b is patched in as a pc-relative
+    // offset when a is pc and as an absolute value otherwise, so `add r1, pc, sym`
+    // yields the address of sym either way.
+    fn encode_alu(&self, opcode: u16, d: &Reg, a: &Reg, b: &Arg) -> Result<Encoding, String> {
+        let opc = opcode >> 11;
+        let is_shift = (0b01000..=0b01011).contains(&opc);
+        let is_mem = opc >= 0b11000;
 
+        if *d == Reg::Pc {
+            return Err("pc cannot be a destination (only b<cond>, jal and pop write it)".into());
+        }
+        if is_mem && d.is_special() {
+            return Err("load/store data register must be a general register".into());
+        }
+        if d.is_special() && opc != 0 {
+            return Err(format!("{} can only be written by addnw (msr)", d.name()));
+        }
+        if d.is_special() && a.is_special() {
+            return Err("only one of d and a may be a special register".into());
+        }
+        if let Arg::Reg(r) = b {
+            if r.is_special() {
+                return Err(format!("{} cannot be the b operand", r.name()));
+            }
+        }
+        let special = d.is_special() || a.is_special();
+        let mut op = opcode | (d.field() << 8) | (a.field() << 5);
+
+        // b modes: 0XXXX imm4, 10BBB register (BBB != 0), 10000 imm16 in the next
+        // word, 110is special access with b = 0 (i = 0) or imm16 (i = 1).
+        let imm = match b {
+            Arg::Reg(Reg::R(0)) => 0, // r0 reads as zero; encode as immediate 0
+            Arg::Reg(r) => {
+                if special {
+                    return Err("register b operand cannot be combined with a special register".into());
+                }
+                return Ok(Encoding::word(op | 0b10000 | r.field()));
+            }
+            Arg::Expr(e) if Self::expr_has_symbol(e) => {
+                op |= if special {
+                    0b11010 | d.is_special() as u16
+                } else {
+                    0b10000
+                };
+                let fixup = if *a == Reg::Pc {
+                    FixupType::PcRel16
+                } else {
+                    FixupType::Abs16
+                };
+                return Ok(Encoding::fixup(op, 2, fixup, e));
+            }
+            Arg::Expr(e) => self.eval_expr(e)?,
+            Arg::String(_) => return Err("unexpected string operand".into()),
+        };
+
+        let imm4_ok = if is_shift {
+            (0..=15).contains(&imm)
+        } else {
+            (-8..=7).contains(&imm)
+        };
+        if !special && imm4_ok {
+            Ok(Encoding::word(op | (imm as u16 & 0xf)))
+        } else if !(-32768..=65535).contains(&imm) {
+            Err(format!("immediate {} does not fit in 16 bits", imm))
+        } else if !special {
+            Ok(Encoding::words(op | 0b10000, imm as u16))
+        } else if imm == 0 {
+            Ok(Encoding::word(op | 0b11000 | d.is_special() as u16))
+        } else {
+            Ok(Encoding::words(op | 0b11010 | d.is_special() as u16, imm as u16))
+        }
+    }
+
+    // ldr/str with sp or pc as the base and a 7 bit unsigned word offset use the one
+    // word special-base form (OOOOO DDD S ooooooo); everything else is alu format.
+    fn encode_ldst(&self, opcode: u16, d: &Reg, a: &Reg, b: &Arg) -> Result<Encoding, String> {
+        let opc = opcode >> 11;
+        let has_special_base = opc == 0b11000 || opc == 0b11010;
+        let base_is_pc = *a == Reg::Pc;
+
+        if has_special_base && !d.is_special() && (*a == Reg::R(7) || base_is_pc) {
+            if let Arg::Expr(e) = b {
+                let op = opcode | (1 << 11) | (d.field() << 8) | ((base_is_pc as u16) << 7);
+                if !Self::expr_has_symbol(e) {
+                    let val = self.eval_expr(e)?;
+                    if (0..=127).contains(&val) {
+                        return Ok(Encoding::word(op | val as u16));
+                    }
+                } else if base_is_pc {
+                    // A target already known to be out of range (a backward reference)
+                    // takes the imm16 form; a forward reference must fit in 7 bits.
+                    let in_range = match self.eval_expr(e) {
+                        Ok(target) => (0..=127).contains(&(target - (self.cur_addr as i32 + 1))),
+                        Err(_) => true,
+                    };
+                    if in_range {
+                        return Ok(Encoding::fixup(op, 1, FixupType::PcRel7, e));
+                    }
+                }
+            }
+        }
+        self.encode_alu(opcode, d, a, b)
+    }
+
+    // Split an alu format instruction's arguments into d, a and b per its AType.
+    fn alu_operands(&self, ins: &Instruction, op: &IFormat) -> Result<(Reg, Reg, Arg), String> {
         let arg_count = ins.args.len();
         let mut dest_arg = Arg::Reg(Reg::R(0));
         let mut a_arg = Arg::Reg(Reg::R(0));
         let mut b_arg = Arg::Expr(Expr::Num(0));
         let mut match_found = false;
 
-        if op.itype == IType::Alu {
-            match op.atype {
-                AType::None => {
-                    if arg_count == 0 {
-                        match_found = true;
-                    }
+        match op.atype {
+            AType::None => {
+                if arg_count == 0 {
+                    match_found = true;
                 }
-                AType::Dab => {
-                    if arg_count == 3 {
-                        dest_arg = ins.args[0].clone();
+            }
+            AType::Dab => {
+                if arg_count == 3 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[1].clone();
+                    b_arg = ins.args[2].clone();
+                    match_found = true;
+                } else if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[0].clone();
+                    b_arg = ins.args[1].clone();
+                    match_found = true;
+                } else if arg_count == 1 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[0].clone();
+                    b_arg = ins.args[0].clone();
+                    match_found = true;
+                }
+            }
+            AType::DabLs => {
+                if arg_count == 3 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[1].clone();
+                    b_arg = ins.args[2].clone();
+                    match_found = true;
+                } else if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    if let Arg::Reg(_) = &ins.args[1] {
                         a_arg = ins.args[1].clone();
-                        b_arg = ins.args[2].clone();
-                        match_found = true;
-                    } else if arg_count == 2 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[0].clone();
+                    } else {
                         b_arg = ins.args[1].clone();
-                        match_found = true;
-                    } else if arg_count == 1 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[0].clone();
-                        b_arg = ins.args[0].clone();
-                        match_found = true;
                     }
+                    match_found = true;
+                } else if arg_count == 1 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[0].clone();
+                    match_found = true;
                 }
-                AType::DabLs => {
-                    if arg_count == 3 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[1].clone();
-                        b_arg = ins.args[2].clone();
-                        match_found = true;
-                    } else if arg_count == 2 {
-                        dest_arg = ins.args[0].clone();
-                        if let Arg::Reg(_) = &ins.args[1] {
-                            a_arg = ins.args[1].clone();
-                        } else {
-                            b_arg = ins.args[1].clone();
-                        }
-                        match_found = true;
-                    } else if arg_count == 1 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[0].clone();
-                        match_found = true;
-                    }
+            }
+            AType::Db => {
+                let temp_arg;
+                if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    temp_arg = ins.args[1].clone();
+                    match_found = true;
+                } else if arg_count == 1 {
+                    dest_arg = ins.args[0].clone();
+                    temp_arg = ins.args[0].clone();
+                    match_found = true;
+                } else {
+                    return Err(format!("Invalid arg count for {}", ins.name));
                 }
-                AType::Db => {
-                    let temp_arg;
-                    if arg_count == 2 {
-                        dest_arg = ins.args[0].clone();
-                        temp_arg = ins.args[1].clone();
-                        match_found = true;
-                    } else if arg_count == 1 {
-                        dest_arg = ins.args[0].clone();
-                        temp_arg = ins.args[0].clone();
-                        match_found = true;
-                    } else {
-                        return Err(format!("Invalid arg count for ATYPE_DB"));
-                    }
 
-                    if match_found {
-                        if let Arg::Reg(_) = &temp_arg {
-                            if op.flags != IFormatFlag::ForceB {
-                                a_arg = temp_arg;
-                            } else {
-                                b_arg = temp_arg;
-                            }
-                        } else {
-                            b_arg = temp_arg;
-                        }
+                if let Arg::Reg(_) = &temp_arg {
+                    if op.flags != IFormatFlag::ForceB {
+                        a_arg = temp_arg;
+                    } else {
+                        b_arg = temp_arg;
                     }
+                } else {
+                    b_arg = temp_arg;
                 }
-                AType::D => {
-                    if arg_count == 1 {
-                        dest_arg = ins.args[0].clone();
-                        match_found = true;
+            }
+            AType::DaMinus1 => {
+                if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[1].clone();
+                    b_arg = Arg::Expr(Expr::Num(-1));
+                    match_found = true;
+                } else if arg_count == 1 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[0].clone();
+                    b_arg = Arg::Expr(Expr::Num(-1));
+                    match_found = true;
+                }
+            }
+            AType::Ab => {
+                if arg_count == 2 {
+                    a_arg = ins.args[0].clone();
+                    b_arg = ins.args[1].clone();
+                    match_found = true;
+                } else if arg_count == 1 {
+                    a_arg = ins.args[0].clone();
+                    b_arg = ins.args[0].clone();
+                    match_found = true;
+                }
+            }
+            AType::DaPlus1 => {
+                if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[1].clone();
+                    b_arg = Arg::Expr(Expr::Num(1));
+                    match_found = true;
+                } else if arg_count == 1 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[0].clone();
+                    b_arg = Arg::Expr(Expr::Num(1));
+                    match_found = true;
+                }
+            }
+            AType::Dr0Zero => {
+                if arg_count == 1 {
+                    dest_arg = ins.args[0].clone();
+                    match_found = true;
+                }
+            }
+            AType::Da0xff => {
+                if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[1].clone();
+                    b_arg = Arg::Expr(Expr::Num(0x00FF));
+                    match_found = true;
+                } else if arg_count == 1 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[0].clone();
+                    b_arg = Arg::Expr(Expr::Num(0x00FF));
+                    match_found = true;
+                }
+            }
+            AType::Rol => {
+                let temp_b;
+                if arg_count == 3 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[1].clone();
+                    temp_b = ins.args[2].clone();
+                    match_found = true;
+                } else if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[0].clone();
+                    temp_b = ins.args[1].clone();
+                    match_found = true;
+                } else {
+                    return Err(format!("Invalid arg count for {}", ins.name));
+                }
+
+                match temp_b {
+                    Arg::Expr(e) => {
+                        b_arg = Arg::Expr(Expr::Sub(Box::new(Expr::Num(16)), Box::new(e)));
                     }
+                    _ => return Err("Shift amount for rol must be an expression".into()),
                 }
-                AType::DaMinus1 => {
-                    if arg_count == 2 {
-                        dest_arg = ins.args[0].clone();
+            }
+            AType::Mrs => {
+                if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = ins.args[1].clone();
+                    if !matches!(&a_arg, Arg::Reg(r) if r.is_special()) {
+                        return Err("mrs source must be a special register (pc or cr)".into());
+                    }
+                    match_found = true;
+                }
+            }
+            AType::Msr => {
+                if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    if !matches!(&dest_arg, Arg::Reg(r) if r.is_special()) {
+                        return Err("msr destination must be a special register (pc or cr)".into());
+                    }
+                    if let Arg::Reg(_) = &ins.args[1] {
                         a_arg = ins.args[1].clone();
-                        b_arg = Arg::Expr(Expr::Num(-1));
-                        match_found = true;
-                    } else if arg_count == 1 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[0].clone();
-                        b_arg = Arg::Expr(Expr::Num(-1));
-                        match_found = true;
-                    }
-                }
-                AType::Ab => {
-                    if arg_count == 2 {
-                        a_arg = ins.args[0].clone();
+                    } else {
                         b_arg = ins.args[1].clone();
-                        match_found = true;
-                    } else if arg_count == 1 {
-                        a_arg = ins.args[0].clone();
-                        b_arg = ins.args[0].clone();
-                        match_found = true;
                     }
-                }
-                AType::DaPlus1 => {
-                    if arg_count == 2 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[1].clone();
-                        b_arg = Arg::Expr(Expr::Num(1));
-                        match_found = true;
-                    } else if arg_count == 1 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[0].clone();
-                        b_arg = Arg::Expr(Expr::Num(1));
-                        match_found = true;
-                    }
-                }
-                AType::Dr0Zero => {
-                    if arg_count == 1 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = Arg::Reg(Reg::R(0));
-                        b_arg = Arg::Expr(Expr::Num(0));
-                        match_found = true;
-                    }
-                }
-                AType::Da0xff => {
-                    if arg_count == 2 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[1].clone();
-                        b_arg = Arg::Expr(Expr::Num(0x00FF));
-                        match_found = true;
-                    } else if arg_count == 1 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[0].clone();
-                        b_arg = Arg::Expr(Expr::Num(0x00FF));
-                        match_found = true;
-                    }
-                }
-                AType::Rol => {
-                    let temp_b;
-                    if arg_count == 3 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[1].clone();
-                        temp_b = ins.args[2].clone();
-                        match_found = true;
-                    } else if arg_count == 2 {
-                        dest_arg = ins.args[0].clone();
-                        a_arg = ins.args[0].clone();
-                        temp_b = ins.args[1].clone();
-                        match_found = true;
-                    } else {
-                        return Err(format!("Invalid arg count for AType::Rol"));
-                    }
-
-                    if match_found {
-                        match temp_b {
-                            Arg::Expr(e) => {
-                                b_arg = Arg::Expr(Expr::Sub(
-                                    Box::new(Expr::Num(16)),
-                                    Box::new(e),
-                                ));
-                            }
-                            _ => return Err(format!("Shift amount for rol must be an expression")),
-                        }
-                    }
+                    match_found = true;
                 }
             }
-
-            if !match_found {
-                return Err(format!(
-                    "Failed to match AType for instruction {}",
-                    ins.name
-                ));
-            }
-
-            let mut d_special = false;
-            let mut a_special = false;
-
-            // Handle dest_arg
-            if let Arg::Reg(r) = &dest_arg {
-                let r_num = r.to_num();
-                i_op |= ((r_num & 0x7) as u16) << 8;
-                if r_num >= 8 {
-                    d_special = true;
-                }
-            } else {
-                return Err(format!("Dest arg must be register"));
-            }
-
-            // Handle a_arg
-            if let Arg::Reg(r) = &a_arg {
-                let r_num = r.to_num();
-                i_op |= ((r_num & 0x7) as u16) << 5;
-                if r_num >= 8 {
-                    a_special = true;
-                }
-            } else {
-                return Err(format!("A arg must be register"));
-            }
-
-            // Handle b_arg
-            match &b_arg {
-                Arg::Reg(r) => {
-                    if d_special || a_special {
-                        return Err(format!("b cannot be register with special d or a"));
+            AType::Adr => {
+                if arg_count == 2 {
+                    dest_arg = ins.args[0].clone();
+                    a_arg = Arg::Reg(Reg::Pc);
+                    b_arg = ins.args[1].clone();
+                    if !matches!(&b_arg, Arg::Expr(_)) {
+                        return Err("adr takes an address expression".into());
                     }
-                    i_op |= (0b10 << 3) | (r.to_num() as u16);
-                }
-                Arg::Expr(e) => {
-                    if let Expr::Sym(s) = e {
-                        // It's a label ID
-                        fixup_type = FixupType::SymbolLong;
-                        fixup_sym = Some(s.clone());
-
-                        i_op |= 0b11 << 3;
-                        if a_special {
-                            i_op |= 1 << 0;
-                        }
-                        if d_special {
-                            i_op |= 1 << 1;
-                        }
-
-                        i_op |= 1 << 2;
-                        i_op2 = 0; // patched later
-                        i_length = 2;
-                    } else if let Ok(val) = self.eval_expr(e) {
-                        if !d_special && !a_special && val < 8 && val >= -7 {
-                            // 4 bit immediate
-                            i_op |= (0 << 4) | ((val & 0xf) as u16);
-                        } else {
-                            // special regs or large immediate => 16 bit
-                            i_op |= 0b11 << 3;
-                            if a_special {
-                                i_op |= 1 << 0;
-                            }
-                            if d_special {
-                                i_op |= 1 << 1;
-                            }
-
-                            if val != 0 {
-                                i_op |= 1 << 2;
-                                i_op2 = (val & 0xffff) as u16;
-                                i_length = 2;
-                            }
-                        }
-                    } else {
-                        return Err(format!(
-                            "Unable to evaluate complex expression for b_arg in pass 1"
-                        ));
-                    }
-                }
-                Arg::String(_) => return Err("Unexpected string argument".to_string()),
-            }
-        } else if op.itype == IType::ShortBranch
-            || op.itype == IType::LongBranch
-            || op.itype == IType::ShortOrLongBranch
-        {
-            if arg_count != 1 {
-                return Err(format!("Invalid number of args for branch"));
-            }
-            let arg = &ins.args[0];
-
-            let mut long_branch = op.itype == IType::LongBranch;
-            if op.itype == IType::ShortOrLongBranch {
-                match arg {
-                    Arg::Reg(_) => long_branch = true,
-                    Arg::Expr(e) if Self::expr_has_symbol(e) => long_branch = true,
-                    Arg::Expr(e) => {
-                        if let Ok(v) = self.eval_expr(e) {
-                            if v >= 512 || v < -512 {
-                                long_branch = true;
-                            }
-                        }
-                    }
-                    Arg::String(_) => return Err("Unexpected string argument".to_string()),
+                    match_found = true;
                 }
             }
-
-            if !long_branch {
-                match arg {
-                    Arg::Reg(_) => return Err("register on short branch".into()),
-                    Arg::Expr(e) if Self::expr_has_symbol(e) => {
-                        fixup_type = FixupType::ShortBranch;
-                        fixup_expr = Some(e.clone());
-                    }
-                    Arg::Expr(e) => {
-                        if let Ok(v) = self.eval_expr(e) {
-                            if v >= 512 || v < -512 {
-                                return Err(format!("short branch with too large offset {}", v));
-                            }
-                            i_op |= (v as u16) & 0x3ff;
-                        }
-                    }
-                    Arg::String(_) => return Err("Unexpected string argument".to_string()),
-                }
-            } else {
-                i_op |= 0xf << 10; // NV condition
-                match arg {
-                    Arg::Reg(r) => {
-                        if r.to_num() == 0 {
-                            return Err("cannot generate register branch with r0".into());
-                        }
-                        i_op |= r.to_num() as u16;
-                    }
-                    Arg::Expr(e) if Self::expr_has_symbol(e) => {
-                        i_op2 = 0;
-                        i_length += 1;
-                        fixup_type = FixupType::LongBranch;
-                        fixup_expr = Some(e.clone());
-                    }
-                    Arg::Expr(e) => {
-                        if let Ok(v) = self.eval_expr(e) {
-                            i_op2 = (v as u16) & 0xffff;
-                            i_length += 1;
-                        }
-                    }
-                    Arg::String(_) => return Err("Unexpected string argument".to_string()),
+            AType::Ret => {
+                if arg_count == 0 {
+                    a_arg = Arg::Reg(Reg::R(6));
+                    match_found = true;
                 }
             }
-        } else {
-            return Err("unhandled ITYPE".into());
         }
+
+        if !match_found {
+            return Err(format!("Invalid arg count for {}", ins.name));
+        }
+
+        let d = match dest_arg {
+            Arg::Reg(r) => r,
+            _ => return Err("Dest arg must be register".into()),
+        };
+        let a = match a_arg {
+            Arg::Reg(r) => r,
+            _ => return Err("A arg must be register".into()),
+        };
+        Ok((d, a, b_arg))
+    }
+
+    // jmp/b and call: the one word pc-relative form when the target is a constant or an
+    // already resolved symbol that fits, otherwise jal through pc with an imm16 offset.
+    // A register target is a jal through that register.
+    fn encode_jump(&self, ins: &Instruction, op: &IFormat) -> Result<Encoding, String> {
+        if ins.args.len() != 1 {
+            return Err(format!("{} takes one operand", ins.name));
+        }
+        let (link, bits, fixup) = if op.itype == IType::Call {
+            (Reg::R(6), 11, FixupType::Jal11)
+        } else {
+            (Reg::R(0), 10, FixupType::Branch10)
+        };
+        let target = &ins.args[0];
+        let long = |b: &Arg| self.encode_alu(OP_JAL, &link, &Reg::Pc, b);
+
+        match target {
+            Arg::Reg(r) => self.encode_alu(OP_JAL, &link, r, &Arg::Expr(Expr::Num(0))),
+            Arg::Expr(e) if Self::expr_has_symbol(e) => {
+                let short = match self.eval_expr(e) {
+                    Ok(t) => fits_signed(t - (self.cur_addr as i32 + 1), bits),
+                    Err(_) => false,
+                };
+                if short {
+                    Ok(Encoding::fixup(op.opcode, 1, fixup, e))
+                } else {
+                    long(target)
+                }
+            }
+            Arg::Expr(e) => {
+                let v = self.eval_expr(e)?;
+                if fits_signed(v, bits) {
+                    Ok(Encoding::word(op.opcode | (v as u16 & ((1 << bits) - 1))))
+                } else {
+                    long(target)
+                }
+            }
+            Arg::String(_) => Err("unexpected string operand".into()),
+        }
+    }
+
+    fn encode_jal(&self, ins: &Instruction, op: &IFormat) -> Result<Encoding, String> {
+        let reg = |arg: &Arg| match arg {
+            Arg::Reg(r) => Ok(r.clone()),
+            _ => Err("jal d and a operands must be registers".to_string()),
+        };
+        match ins.args.as_slice() {
+            [d, a, b] => self.encode_alu(op.opcode, &reg(d)?, &reg(a)?, b),
+            [d, a] => self.encode_alu(op.opcode, &reg(d)?, &reg(a)?, &Arg::Expr(Expr::Num(0))),
+            [Arg::Expr(e)] if Self::expr_has_symbol(e) => {
+                Ok(Encoding::fixup(OP_JAL_SHORT, 1, FixupType::Jal11, e))
+            }
+            [Arg::Expr(e)] => {
+                let v = self.eval_expr(e)?;
+                if !fits_signed(v, 11) {
+                    return Err(format!("jal offset {} does not fit in 11 bits", v));
+                }
+                Ok(Encoding::word(OP_JAL_SHORT | (v as u16 & 0x7ff)))
+            }
+            [Arg::Reg(_)] => Err("jal with one operand takes a pc-relative target; use `call reg` or `jal r6, reg`".into()),
+            _ => Err("jal takes 1 to 3 operands".into()),
+        }
+    }
+
+    // push/pop: OOOOO P0Crrrrrrrr, bit 10 = pc, bit 8 = cr, bits 7:0 = r7..r0.
+    fn encode_push_pop(&self, ins: &Instruction, op: &IFormat) -> Result<Encoding, String> {
+        if ins.args.is_empty() {
+            return Err(format!("{} needs a register list", ins.name));
+        }
+        let mut mask = 0u16;
+        for arg in &ins.args {
+            let r = match arg {
+                Arg::Reg(r) => r,
+                _ => return Err(format!("{} register list may only contain registers", ins.name)),
+            };
+            let bit = match r {
+                Reg::R(n) => 1 << n,
+                Reg::Cr => 1 << 8,
+                Reg::Pc => 1 << 10,
+            };
+            if mask & bit != 0 {
+                return Err(format!("duplicate register {} in {} list", r.name(), ins.name));
+            }
+            mask |= bit;
+        }
+        Ok(Encoding::word(op.opcode | mask))
+    }
+
+    // crset/crclr: 10 1111 0 s mmmmmmmm, an 8 bit unsigned mask over cr[7:0].
+    fn encode_cr_mask(&self, ins: &Instruction, op: &IFormat) -> Result<Encoding, String> {
+        let mask = match ins.args.as_slice() {
+            [Arg::Expr(e)] if !Self::expr_has_symbol(e) => self.eval_expr(e)?,
+            _ => return Err(format!("{} takes a constant mask", ins.name)),
+        };
+        if !(0..=255).contains(&mask) {
+            return Err(format!("{} mask {} does not fit in 8 bits", ins.name, mask));
+        }
+        Ok(Encoding::word(op.opcode | mask as u16))
+    }
+
+    fn encode_short_branch(&self, ins: &Instruction, op: &IFormat) -> Result<Encoding, String> {
+        match ins.args.as_slice() {
+            [Arg::Expr(e)] if Self::expr_has_symbol(e) => {
+                Ok(Encoding::fixup(op.opcode, 1, FixupType::Branch10, e))
+            }
+            [Arg::Expr(e)] => {
+                let v = self.eval_expr(e)?;
+                if !fits_signed(v, 10) {
+                    return Err(format!("short branch with too large offset {}", v));
+                }
+                Ok(Encoding::word(op.opcode | (v as u16 & 0x3ff)))
+            }
+            [Arg::Reg(_)] => Err("register on short branch".into()),
+            _ => Err(format!("{} takes one offset operand", ins.name)),
+        }
+    }
+
+    fn add_instruction(&mut self, ins: &Instruction, op: &IFormat) -> Result<(), String> {
+        let enc = match op.itype {
+            IType::Alu => {
+                let (d, a, b) = self.alu_operands(ins, op)?;
+                if (op.opcode >> 11) >= 0b11000 {
+                    self.encode_ldst(op.opcode, &d, &a, &b)?
+                } else {
+                    self.encode_alu(op.opcode, &d, &a, &b)?
+                }
+            }
+            IType::ShortBranch => self.encode_short_branch(ins, op)?,
+            IType::Jump | IType::Call => self.encode_jump(ins, op)?,
+            IType::Jal => self.encode_jal(ins, op)?,
+            IType::PushPop => self.encode_push_pop(ins, op)?,
+            IType::CrMask => self.encode_cr_mask(ins, op)?,
+        };
 
         self.output.push(OutputData::Instruction {
             addr: self.cur_addr,
-            length: i_length,
-            string: self.ins_to_string(ins),
-            op: i_op,
-            op2: i_op2,
-            fixup_type,
-            fixup_sym,
-            fixup_expr,
+            length: enc.length,
+            string: self.ins_to_string(ins, op),
+            op: enc.op,
+            op2: enc.op2,
+            fixup_type: enc.fixup_type,
+            fixup_expr: enc.fixup_expr,
         });
-        self.cur_addr += i_length;
+        self.cur_addr += enc.length;
 
         Ok(())
     }
 
     pub fn handle_fixups(&mut self) -> Result<(), String> {
-        let symbols = self.symbols.clone();
         for out in self.output.iter_mut() {
-            let (fixup_type, fixup_sym_name, fixup_expr) = match out {
+            match out {
                 OutputData::Instruction {
+                    addr,
+                    op,
+                    op2,
                     fixup_type,
-                    fixup_sym,
                     fixup_expr,
                     ..
-                } => (*fixup_type, fixup_sym.clone(), fixup_expr.clone()),
+                } => {
+                    if *fixup_type == FixupType::None {
+                        continue;
+                    }
+                    let expr = fixup_expr
+                        .as_ref()
+                        .ok_or("fixup: instruction has no target expression")?;
+                    let target = Self::eval_expr_with_symbols(&self.symbols, expr)?;
+                    let next = *addr as i32 + 1;
+                    match fixup_type {
+                        FixupType::Abs16 => {
+                            if !(-32768..=65535).contains(&target) {
+                                return Err(format!("value {} does not fit in 16 bits", target));
+                            }
+                            *op2 = target as u16;
+                        }
+                        FixupType::PcRel16 => *op2 = (target - (next + 1)) as u16,
+                        FixupType::PcRel7 => {
+                            let offset = target - next;
+                            if !(0..=127).contains(&offset) {
+                                return Err(format!(
+                                    "pc-relative load/store offset {} out of range 0..127",
+                                    offset
+                                ));
+                            }
+                            *op |= offset as u16;
+                        }
+                        FixupType::Branch10 => {
+                            let offset = target - next;
+                            if !fits_signed(offset, 10) {
+                                return Err(format!("short branch with too large offset {}", offset));
+                            }
+                            *op |= offset as u16 & 0x3ff;
+                        }
+                        FixupType::Jal11 => {
+                            let offset = target - next;
+                            if !fits_signed(offset, 11) {
+                                return Err(format!("jal offset {} does not fit in 11 bits", offset));
+                            }
+                            *op |= offset as u16 & 0x7ff;
+                        }
+                        FixupType::None | FixupType::DataAbs16 => {
+                            return Err("Invalid fixup type for instruction".into());
+                        }
+                    }
+                }
                 OutputData::Data {
+                    data,
                     fixup_type,
                     fixup_sym,
                     ..
-                } => (*fixup_type, fixup_sym.clone(), None),
-            };
-
-            if fixup_type == FixupType::None {
-                continue;
-            }
-            let sym_addr = if let Some(sym_name) = fixup_sym_name {
-                // Retrieve symbol
-                if let Some(s) = self.symbols.get(&sym_name) {
-                    if !s.resolved {
-                        return Err(format!(
-                            "fixup: referring to unresolved symbol '{}'",
-                            sym_name
-                        ));
+                } => {
+                    if *fixup_type != FixupType::DataAbs16 {
+                        continue;
                     }
-                    s.addr
-                } else {
-                    return Err(format!("fixup: unknown symbol '{}'", sym_name));
-                }
-            } else {
-                0
-            };
-
-            match out {
-                OutputData::Instruction { op, op2, addr, .. } => match fixup_type {
-                    FixupType::ShortBranch => {
-                        let target = if let Some(expr) = fixup_expr.as_ref() {
-                            Self::eval_expr_with_symbols(&symbols, expr)?
-                        } else {
-                            sym_addr as i32
-                        };
-                        let offset = target - (*addr as i32 + 1);
-                        if offset >= 512 || offset < -512 {
-                            return Err(format!("short branch with too large offset {}", offset));
-                        }
-                        *op |= (offset as u16) & 0x3ff;
+                    let name = fixup_sym.as_ref().ok_or("fixup: data has no symbol")?;
+                    let sym = self
+                        .symbols
+                        .get(name)
+                        .ok_or_else(|| format!("fixup: unknown symbol '{}'", name))?;
+                    if !sym.resolved {
+                        return Err(format!("fixup: referring to unresolved symbol '{}'", name));
                     }
-                    FixupType::LongBranch => {
-                        let target = if let Some(expr) = fixup_expr.as_ref() {
-                            Self::eval_expr_with_symbols(&symbols, expr)?
-                        } else {
-                            sym_addr as i32
-                        };
-                        let offset = target - (*addr as i32 + 2);
-                        *op2 = (offset as u16) & 0xffff;
-                    }
-                    FixupType::SymbolLong => {
-                        *op2 = sym_addr & 0xffff;
-                    }
-                    _ => return Err("Invalid fixup type for instruction".into()),
-                },
-                OutputData::Data { data, .. } => {
-                    if fixup_type == FixupType::DataSymbolLong {
-                        if !data.is_empty() {
-                            data[0] = sym_addr & 0xffff;
-                        }
+                    if let Some(first) = data.first_mut() {
+                        *first = sym.addr;
                     }
                 }
             }

@@ -4,10 +4,11 @@
 // the fifo status can be read from 0xf001
 
 start:
+    mov     sp, 0x8000
     mov     r1, 0xd
-    bl      outchar
+    call    outchar
     mov     r1, 0xa
-    bl      outchar
+    call    outchar
 
     mov     r2, string
 
@@ -17,20 +18,20 @@ loop:
     beq     start
     add     r2, 1
 
-    bl      outchar
+    call    outchar
     b       loop
 
 // args: r1 character
-// trashes: r5, r6
+// trashes: r4, r5
 outchar:
-    mov     r6, 0xf000
+    mov     r4, 0xf000
 wait_fifo:
-    ldr     r5, r6, 1
+    ldr     r5, r4, 1
     and     r5, 0xff
     beq     wait_fifo
 
-    str     r1, r6
-    b       lr
+    str     r1, r4
+    ret
 
 string:
 .asciiz "hello"

@@ -10,6 +10,9 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
         .then(any().and_is(just('\n').not()).repeated())
         .padded();
 
+    // A register name must end at an identifier boundary so that e.g. `sp_top` or
+    // `r1_count` parse as symbols rather than a register followed by junk.
+    let ident_char = any().filter(|c: &char| c.is_ascii_alphanumeric() || *c == '_');
     let reg = choice((
         just("r0").to(Reg::R(0)),
         just("r1").to(Reg::R(1)),
@@ -19,11 +22,12 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
         just("r5").to(Reg::R(5)),
         just("r6").to(Reg::R(6)),
         just("r7").to(Reg::R(7)),
-        just("sp").to(Reg::Sp),
-        just("lr").to(Reg::Lr),
+        just("sp").to(Reg::R(7)),
+        just("lr").to(Reg::R(6)),
         just("pc").to(Reg::Pc),
         just("cr").to(Reg::Cr),
-    ));
+    ))
+    .then_ignore(ident_char.not());
 
     // Number parsing: dec or hex
     let num = choice((
@@ -132,10 +136,16 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
         .separated_by(just(',').padded_by(space.clone()))
         .collect::<Vec<_>>();
 
+    // push/pop register lists may be wrapped in braces: `push {r1, r2}`
+    let braced_args = args.clone().delimited_by(
+        just('{').padded_by(space.clone()),
+        just('}').padded_by(space.clone()),
+    );
+
     let instruction = ident()
         .map(|s: &str| s.to_string())
         .then_ignore(space.clone())
-        .then(args.clone())
+        .then(braced_args.or(args.clone()))
         .map(|(name, args)| Stmt::Instruction(Instruction { name, args }));
 
     let directive = just('.')

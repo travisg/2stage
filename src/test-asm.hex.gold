@@ -5,7 +5,7 @@
 1956 // 0x0004 sub r1, r2, r6
 2157 // 0x0005 sbc r1, r2, r7
 2953 // 0x0006 and r1, r2, r3
-3150 // 0x0007 or r1, r2, r0
+3140 // 0x0007 or r1, r2, r0
 3953 // 0x0008 xor r1, r2, r3
 4154 // 0x0009 lsl r1, r2, r4
 4955 // 0x000a lsr r1, r2, r5
@@ -40,205 +40,278 @@
 1b80 // 0x0027 sub r3, r4, 0x0
 2ca7 // 0x0028 and r4, r5, 0x7
 3dc9 // 0x0029 xor r5, r6, 0xfffffff9
-015c // 0x002a addnw r1, r2, 0x8
+35c8 // 0x002a or r5, r6, 0xfffffff8
+414f // 0x002b lsl r1, r2, 0xf
+0150 // 0x002c addnw r1, r2, 0x8
 0008
-0a7c // 0x002c add r2, r3, 0xfffffff8
-fff8
-1b9c // 0x002e sub r3, r4, 0x1234
+0a70 // 0x002e add r2, r3, 0xfffffff7
+fff7
+1b90 // 0x0030 sub r3, r4, 0x1234
 1234
-2ddc // 0x0030 and r5, r6, 0xffff
+2dd0 // 0x0032 and r5, r6, 0xffff
 ffff
-36fc // 0x0032 or r6, r7, 0x8000
+36f0 // 0x0034 or r6, r7, 0x8000
 8000
-3f3c // 0x0034 xor r7, r1, 0xffff8000
+3f30 // 0x0036 xor r7, r1, 0xffff8000
 8000
-023a // 0x0036 addnw sp, r1, 0x0
-015d // 0x0037 addnw r1, sp, 0xa
+4150 // 0x0038 lsl r1, r2, 0x10
+0010
+0118 // 0x003a addnw r1, pc, 0x0
+011a // 0x003b addnw r1, pc, 0xa
 000a
-025f // 0x0039 addnw sp, sp, 0x14
-0014
-013e // 0x003b addnw lr, r1, 0xa
-000a
-013d // 0x003d addnw r1, lr, 0x14
-0014
-003e // 0x003f addnw pc, r1, 0x1e
-001e
-033e // 0x0041 addnw cr, r1, 0x28
-0028
-017d // 0x0043 addnw r1, cr, 0x32
+0178 // 0x003d addnw r1, cr, 0x0
+017a // 0x003e addnw r1, cr, 0x32
 0032
-6153 // 0x0045 ldr r1, r2, r3
-6144 // 0x0046 ldr r1, r2, 0x4
-614c // 0x0047 ldr r1, r2, 0xfffffffc
-615c // 0x0048 ldr r1, r2, 0x1f4
-01f4
-6140 // 0x004a ldr r1, r2
-611c // 0x004b ldr r1, 0x1000
-1000
-611c // 0x004d ldr r1, label_data
-00e0
-623e // 0x004f ldr sp, r1, 0xa
+097a // 0x0040 add r1, cr, 0x1
+0001
+0339 // 0x0042 addnw cr, r1, 0x0
+033b // 0x0043 addnw cr, r1, 0x28
+0028
+0720 // 0x0045 addnw r7, r1, 0x0
+01f0 // 0x0046 addnw r1, r7, 0xa
 000a
-615d // 0x0051 ldr r1, sp, 0x14
+07f0 // 0x0048 addnw r7, r7, 0x14
 0014
-6953 // 0x0053 str r1, r2, r3
-6944 // 0x0054 str r1, r2, 0x4
-694c // 0x0055 str r1, r2, 0xfffffffc
-695c // 0x0056 str r1, r2, 0x1f4
-01f4
-6940 // 0x0058 str r1, r2
-691c // 0x0059 str r1, 0x1000
-1000
-691c // 0x005b str r1, label_data
-00e0
-6a3e // 0x005d str sp, r1, 0xa
+0630 // 0x004a addnw r6, r1, 0xa
 000a
-695d // 0x005f str r1, sp, 0x14
+01d0 // 0x004c addnw r1, r6, 0x14
 0014
-83ff // 0x0061 beq backward_target
-8410 // 0x0062 bne forward_target
-8bfd // 0x0063 bcs backward_target
-880e // 0x0064 bhs forward_target
-8ffb // 0x0065 bcc backward_target
-8c0c // 0x0066 blo forward_target
-93f9 // 0x0067 bmi backward_target
-940a // 0x0068 bpl forward_target
-9bf7 // 0x0069 bvs backward_target
-9c08 // 0x006a bvc forward_target
-a3f5 // 0x006b bhi backward_target
-a406 // 0x006c bls forward_target
-abf3 // 0x006d bge backward_target
-ac04 // 0x006e blt forward_target
-b3f1 // 0x006f bgt backward_target
-b402 // 0x0070 ble forward_target
-bc00 // 0x0071 b backward_target
-ffee
-bc00 // 0x0073 b 0x2000
-2000
-bc00 // 0x0075 b start
-ff89
-be00 // 0x0077 bl 0x3000
+07e0 // 0x004e mov r7, r7
+06c0 // 0x004f mov r6, r6
+c153 // 0x0050 ldr r1, r2, r3
+c144 // 0x0051 ldr r1, r2, 0x4
+c14c // 0x0052 ldr r1, r2, 0xfffffffc
+c150 // 0x0053 ldr r1, r2, 0x1f4
+01f4
+c140 // 0x0055 ldr r1, r2
+c110 // 0x0056 ldr r1, 0x1000
+1000
+c110 // 0x0058 ldr r1, label_data
+0129
+c1f2 // 0x005a ldr r1, r7, r2
+c1ec // 0x005b ldr r1, r7, 0xfffffffc
+c1f0 // 0x005c ldr r1, r7, 0x80
+0080
+c11a // 0x005e ldr r1, pc, 0x1f4
+01f4
+d153 // 0x0060 str r1, r2, r3
+d144 // 0x0061 str r1, r2, 0x4
+d14c // 0x0062 str r1, r2, 0xfffffffc
+d150 // 0x0063 str r1, r2, 0x1f4
+01f4
+d140 // 0x0065 str r1, r2
+d110 // 0x0066 str r1, 0x1000
+1000
+d110 // 0x0068 str r1, label_data
+0129
+d1f2 // 0x006a str r1, r7, r2
+d1ec // 0x006b str r1, r7, 0xfffffffc
+d1f0 // 0x006c str r1, r7, 0x80
+0080
+d11a // 0x006e str r1, pc, 0x1f4
+01f4
+c900 // 0x0070 ldr r1, r7, 0x0
+c914 // 0x0071 ldr r1, r7, 0x14
+c97f // 0x0072 ldr r1, r7, 0x7f
+cf03 // 0x0073 ldr r7, r7, 0x3
+c980 // 0x0074 ldr r1, pc, 0x0
+c9ff // 0x0075 ldr r1, pc, 0x7f
+c988 // 0x0076 ldr r1, pc, lit
+d900 // 0x0077 str r1, r7, 0x0
+d914 // 0x0078 str r1, r7, 0x14
+d97f // 0x0079 str r1, r7, 0x7f
+df03 // 0x007a str r7, r7, 0x3
+d980 // 0x007b str r1, pc, 0x0
+d9ff // 0x007c str r1, pc, 0x7f
+d981 // 0x007d str r1, pc, lit
+b801 // 0x007e b skip_lit
+beef // 0x007f .word beef
+e153 // 0x0080 ldrb r1, r2, r3
+e144 // 0x0081 ldrb r1, r2, 0x4
+e14f // 0x0082 ldrb r1, r2, 0xffffffff
+e150 // 0x0083 ldrb r1, r2, 0x1f4
+01f4
+e140 // 0x0085 ldrb r1, r2
+e110 // 0x0086 ldrb r1, 0x1000
+1000
+e1e3 // 0x0088 ldrb r1, r7, 0x3
+e953 // 0x0089 strb r1, r2, r3
+e944 // 0x008a strb r1, r2, 0x4
+e94f // 0x008b strb r1, r2, 0xffffffff
+e950 // 0x008c strb r1, r2, 0x1f4
+01f4
+e940 // 0x008e strb r1, r2
+e910 // 0x008f strb r1, 0x1000
+1000
+e9e3 // 0x0091 strb r1, r7, 0x3
+83ff // 0x0092 beq backward_target
+840f // 0x0093 bne forward_target
+8bfd // 0x0094 bcs backward_target
+880d // 0x0095 bhs forward_target
+8ffb // 0x0096 bcc backward_target
+8c0b // 0x0097 blo forward_target
+93f9 // 0x0098 bmi backward_target
+9409 // 0x0099 bpl forward_target
+9bf7 // 0x009a bvs backward_target
+9c07 // 0x009b bvc forward_target
+a3f5 // 0x009c bhi backward_target
+a405 // 0x009d bls forward_target
+abf3 // 0x009e bge backward_target
+ac03 // 0x009f blt forward_target
+b3f1 // 0x00a0 bgt backward_target
+b401 // 0x00a1 ble forward_target
+bbef // 0x00a2 b backward_target
+6632 // 0x00a3 jal r6, r1, r2
+6624 // 0x00a4 jal r6, r1, 0x4
+662c // 0x00a5 jal r6, r1, 0xfffffffc
+6620 // 0x00a6 jal r6, r1
+6020 // 0x00a7 jal r0, r1
+6610 // 0x00a8 jal r6, r0, 0x3000
 3000
-be00 // 0x0079 bl start
-ff85
-bc01 // 0x007b b r1
-be02 // 0x007c bl r2
-bc09 // 0x007d b lr
-be09 // 0x007e bl lr
-bc0a // 0x007f b sp
-be0a // 0x0080 bl sp
-0000 // 0x0081 nop
-0140 // 0x0082 mov r1, r2
-011c // 0x0083 mov r1, 0x4d2
+6610 // 0x00aa jal r6, r0, start
+0000
+661a // 0x00ac jal r6, pc, 0x100
+0100
+661a // 0x00ae jal r6, pc, 0xffffff00
+ff00
+6f4f // 0x00b0 jal start
+6802 // 0x00b1 jal forward_jal
+6ffb // 0x00b2 jal 0xfffffffb
+6805 // 0x00b3 jal 0x5
+0000 // 0x00b4 nop
+0140 // 0x00b5 mov r1, r2
+0110 // 0x00b6 mov r1, 0x4d2
 04d2
-0100 // 0x0085 mov r1, 0x0
-0120 // 0x0086 mov r1
-0940 // 0x0087 movs r1, r2
-091c // 0x0088 movs r1, 0x4d2
+0100 // 0x00b8 mov r1, 0x0
+0120 // 0x00b9 mov r1
+0940 // 0x00ba movs r1, r2
+0910 // 0x00bb movs r1, 0x4d2
 04d2
-0900 // 0x008a movs r1, 0x0
-0920 // 0x008b movs r1
-0100 // 0x008c clr r1
-1912 // 0x008d neg r1, r2
-1911 // 0x008e neg r1
-0941 // 0x008f inc r1, r2
-0921 // 0x0090 inc r1
-1941 // 0x0091 dec r1, r2
-1921 // 0x0092 dec r1
-0141 // 0x0093 incnw r1, r2
-0121 // 0x0094 incnw r1
-014f // 0x0095 decnw r1, r2
-012f // 0x0096 decnw r1
-394f // 0x0097 not r1, r2
-392f // 0x0098 not r1
-295c // 0x0099 uxtb r1, r2
+0900 // 0x00bd movs r1, 0x0
+0920 // 0x00be movs r1
+0100 // 0x00bf clr r1
+1912 // 0x00c0 neg r1, r2
+1911 // 0x00c1 neg r1
+0941 // 0x00c2 inc r1, r2
+0921 // 0x00c3 inc r1
+1941 // 0x00c4 dec r1, r2
+1921 // 0x00c5 dec r1
+0141 // 0x00c6 incnw r1, r2
+0121 // 0x00c7 incnw r1
+014f // 0x00c8 decnw r1, r2
+012f // 0x00c9 decnw r1
+394f // 0x00ca not r1, r2
+392f // 0x00cb not r1
+2950 // 0x00cc uxtb r1, r2
 00ff
-293c // 0x009b uxtb r1
+2930 // 0x00ce uxtb r1
 00ff
-595c // 0x009d rol r1, r2, 0x3
-000d
-593c // 0x009f rol r1, 0x5
-000b
-1832 // 0x00a1 cmp r1, r2
-183c // 0x00a2 cmp r1, 0xa
+594d // 0x00d0 rol r1, r2, 0x3
+592b // 0x00d1 rol r1, 0x5
+1832 // 0x00d2 cmp r1, r2
+1830 // 0x00d3 cmp r1, 0xa
 000a
-0832 // 0x00a4 cmn r1, r2
-083c // 0x00a5 cmn r1, 0xa
+0832 // 0x00d5 cmn r1, r2
+0830 // 0x00d6 cmn r1, 0xa
 000a
-2832 // 0x00a7 tst r1, r2
-283c // 0x00a8 tst r1, 0xa
+2832 // 0x00d8 tst r1, r2
+2830 // 0x00d9 tst r1, 0xa
 000a
-3832 // 0x00aa teq r1, r2
-383c // 0x00ab teq r1, 0xa
+3832 // 0x00db teq r1, r2
+3830 // 0x00dc teq r1, 0xa
 000a
-bc01 // 0x00ad jmp r1
-bc00 // 0x00ae jmp start
-ff50
-bc00 // 0x00b0 jmp 0x4000
-4000
-be01 // 0x00b2 call r1
-be00 // 0x00b3 call start
-ff4b
-be00 // 0x00b5 call 0x4000
-4000
-bc09 // 0x00b7 ret
-093c // 0x00b8 add r1, 0x15
+0178 // 0x00de mrs r1, cr
+0118 // 0x00df mrs r1, pc
+0339 // 0x00e0 msr cr, r1
+0319 // 0x00e1 msr cr, 0x0
+031b // 0x00e2 msr cr, 0x10
+0010
+011a // 0x00e4 adr r1, start
+ff1a
+011a // 0x00e6 adr r1, label_data
+0041
+6020 // 0x00e8 jmp r1
+bb16 // 0x00e9 jmp start
+601a // 0x00ea jmp far_target
+0006
+b804 // 0x00ec jmp 0x4
+6620 // 0x00ed call r1
+6f11 // 0x00ee call start
+661a // 0x00ef call far_target
+0001
+60c0 // 0x00f1 ret
+0930 // 0x00f2 add r1, 0x15
 0015
-627c // 0x00ba ldr r2, r3, 0x1f
+c270 // 0x00f4 ldr r2, r3, 0x1f
 001f
-0b9c // 0x00bc add r3, r4, 0xfffffff0
+0b90 // 0x00f6 add r3, r4, 0xfffffff0
 fff0
-0099 // 0x00be .word 0099
-0153 // 0x00bf addnw r1, r2, r3
-0032 // 0x00c0 addnw r0, r1, r2
-0132 // 0x00c1 addnw r1, r1, r2
-0232 // 0x00c2 addnw r2, r1, r2
-0332 // 0x00c3 addnw r3, r1, r2
-0432 // 0x00c4 addnw r4, r1, r2
-0532 // 0x00c5 addnw r5, r1, r2
-0632 // 0x00c6 addnw r6, r1, r2
-0732 // 0x00c7 addnw r7, r1, r2
-0112 // 0x00c8 addnw r1, r0, r2
-0132 // 0x00c9 addnw r1, r1, r2
-0152 // 0x00ca addnw r1, r2, r2
-0172 // 0x00cb addnw r1, r3, r2
-0192 // 0x00cc addnw r1, r4, r2
-01b2 // 0x00cd addnw r1, r5, r2
-01d2 // 0x00ce addnw r1, r6, r2
-01f2 // 0x00cf addnw r1, r7, r2
-0150 // 0x00d0 addnw r1, r2, r0
-0151 // 0x00d1 addnw r1, r2, r1
-0152 // 0x00d2 addnw r1, r2, r2
-0153 // 0x00d3 addnw r1, r2, r3
-0154 // 0x00d4 addnw r1, r2, r4
-0155 // 0x00d5 addnw r1, r2, r5
-0156 // 0x00d6 addnw r1, r2, r6
-0157 // 0x00d7 addnw r1, r2, r7
-003a // 0x00d8 addnw pc, r1, 0x0
-013a // 0x00d9 addnw lr, r1, 0x0
-023a // 0x00da addnw sp, r1, 0x0
-033a // 0x00db addnw cr, r1, 0x0
-0119 // 0x00dc addnw r1, pc, 0x0
-0139 // 0x00dd addnw r1, lr, 0x0
-0159 // 0x00de addnw r1, sp, 0x0
-0179 // 0x00df addnw r1, cr, 0x0
-55aa // 0x00e0 .word 55aa
-00e0 // 0x00e1 .word label_data
-0010 // 0x00e2 .word 0010
-0054 // 0x00e3 .ascii 'Test'
+0099 // 0x00f8 .word 0099
+0153 // 0x00f9 addnw r1, r2, r3
+0032 // 0x00fa addnw r0, r1, r2
+0132 // 0x00fb addnw r1, r1, r2
+0232 // 0x00fc addnw r2, r1, r2
+0332 // 0x00fd addnw r3, r1, r2
+0432 // 0x00fe addnw r4, r1, r2
+0532 // 0x00ff addnw r5, r1, r2
+0632 // 0x0100 addnw r6, r1, r2
+0732 // 0x0101 addnw r7, r1, r2
+0112 // 0x0102 addnw r1, r0, r2
+0132 // 0x0103 addnw r1, r1, r2
+0152 // 0x0104 addnw r1, r2, r2
+0172 // 0x0105 addnw r1, r3, r2
+0192 // 0x0106 addnw r1, r4, r2
+01b2 // 0x0107 addnw r1, r5, r2
+01d2 // 0x0108 addnw r1, r6, r2
+01f2 // 0x0109 addnw r1, r7, r2
+0140 // 0x010a addnw r1, r2, r0
+0151 // 0x010b addnw r1, r2, r1
+0152 // 0x010c addnw r1, r2, r2
+0153 // 0x010d addnw r1, r2, r3
+0154 // 0x010e addnw r1, r2, r4
+0155 // 0x010f addnw r1, r2, r5
+0156 // 0x0110 addnw r1, r2, r6
+0157 // 0x0111 addnw r1, r2, r7
+0339 // 0x0112 addnw cr, r1, 0x0
+0118 // 0x0113 addnw r1, pc, 0x0
+0178 // 0x0114 addnw r1, cr, 0x0
+7802 // 0x0115 push {r1}
+7801 // 0x0116 push {r0}
+78ff // 0x0117 push {r0, r1, r2, r3, r4, r5, r6, r7}
+7840 // 0x0118 push {r6}
+7880 // 0x0119 push {r7}
+7d06 // 0x011a push {r1, r2, cr, pc}
+7900 // 0x011b push {cr}
+7c00 // 0x011c push {pc}
+7806 // 0x011d push {r1, r2}
+7002 // 0x011e pop {r1}
+7001 // 0x011f pop {r0}
+7081 // 0x0120 pop {r0, r7}
+7400 // 0x0121 pop {pc}
+7500 // 0x0122 pop {cr, pc}
+75fe // 0x0123 pop {r1, r2, r3, r4, r5, r6, r7, cr, pc}
+7030 // 0x0124 pop {r4, r5}
+bd01 // 0x0125 crset 0x1
+bdff // 0x0126 crset 0xff
+bc80 // 0x0127 crclr 0x80
+bc00 // 0x0128 crclr 0x0
+55aa // 0x0129 .word 55aa
+0129 // 0x012a .word label_data
+0010 // 0x012b .word 0010
+0054 // 0x012c .ascii 'Test'
 0065
 0073
 0074
-005a // 0x00e7 .asciiz 'Zero'
+005a // 0x0130 .asciiz 'Zero'
 0065
 0072
 006f
 0000
-0050 // 0x00ec .asciib 'Pack'
+0050 // 0x0135 .asciib 'Pack'
 0061
 0063
 006b
-0054 // 0x00f0 .asciibz 'Term'
+0054 // 0x0139 .asciibz 'Term'
 0065
 0072
 006d

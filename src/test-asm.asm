@@ -49,32 +49,41 @@ start:
     asr r4
     ror r5
 
-    ; 5. ALU instructions with small immediates (-7 to 7)
+    ; 5. ALU instructions with small immediates (-8 to 7)
     addnw r1, r2, 5
     add r2, r3, -3
     sub r3, r4, 0
     and r4, r5, 7
     xor r5, r6, -7
+    or r5, r6, -8
+    lsl r1, r2, 15
 
-    ; 6. ALU instructions with large/16-bit immediates
+    ; 6. ALU instructions with 16-bit immediates (b mode 10000)
     addnw r1, r2, 8
-    add r2, r3, -8
+    add r2, r3, -9
     sub r3, r4, MY_CONST
     and r5, r6, 0xffff
     or r6, r7, 0x8000
     xor r7, r1, -32768
+    lsl r1, r2, 16
 
-    ; 7. ALU instructions with special registers (sp, lr, pc, cr)
+    ; 7. Special registers (pc, cr) through the 110is escape, and the sp/lr aliases
+    addnw r1, pc, 0
+    addnw r1, pc, 10
+    addnw r1, cr, 0
+    addnw r1, cr, 50
+    add r1, cr, 1
+    addnw cr, r1, 0
+    addnw cr, r1, 40
     addnw sp, r1, 0
     addnw r1, sp, 10
     addnw sp, sp, 20
     addnw lr, r1, 10
     addnw r1, lr, 20
-    addnw pc, r1, 30
-    addnw cr, r1, 40
-    addnw r1, cr, 50
+    mov r7, sp
+    mov r6, lr
 
-    ; 8. Load/Store instructions
+    ; 8. Word loads and stores, general form
     ldr r1, r2, r3
     ldr r1, r2, 4
     ldr r1, r2, -4
@@ -82,8 +91,10 @@ start:
     ldr r1, r2
     ldr r1, 0x1000
     ldr r1, label_data
-    ldr sp, r1, 10
-    ldr r1, sp, 20
+    ldr r1, sp, r2
+    ldr r1, sp, -4
+    ldr r1, sp, 128
+    ldr r1, pc, 500
     str r1, r2, r3
     str r1, r2, 4
     str r1, r2, -4
@@ -91,8 +102,46 @@ start:
     str r1, r2
     str r1, 0x1000
     str r1, label_data
-    str sp, r1, 10
+    str r1, sp, r2
+    str r1, sp, -4
+    str r1, sp, 128
+    str r1, pc, 500
+
+    ; 8b. Word loads and stores, sp/pc-relative imm7 form
+    ldr r1, sp, 0
+    ldr r1, sp, 20
+    ldr r1, sp, 127
+    ldr r7, sp, 3
+    ldr r1, pc, 0
+    ldr r1, pc, 127
+    ldr r1, pc, lit
+    str r1, sp, 0
     str r1, sp, 20
+    str r1, sp, 127
+    str r7, sp, 3
+    str r1, pc, 0
+    str r1, pc, 127
+    str r1, pc, lit
+    b skip_lit
+lit:
+    .word 0xbeef
+skip_lit:
+
+    ; 8c. Byte loads and stores
+    ldrb r1, r2, r3
+    ldrb r1, r2, 4
+    ldrb r1, r2, -1
+    ldrb r1, r2, 500
+    ldrb r1, r2
+    ldrb r1, 0x1000
+    ldrb r1, sp, 3
+    strb r1, r2, r3
+    strb r1, r2, 4
+    strb r1, r2, -1
+    strb r1, r2, 500
+    strb r1, r2
+    strb r1, 0x1000
+    strb r1, sp, 3
 
     ; 9. Short conditional branches (testing all 16 conditions, forward and backward)
 backward_target:
@@ -115,17 +164,21 @@ backward_target:
     b   backward_target
 forward_target:
 
-    ; 10. Long branches (including linking branches and registers)
-    b   0x2000
-    b   start
-    bl  0x3000
-    bl  start
-    b   r1
-    bl  r2
-    b   lr
-    bl  lr
-    b   sp
-    bl  sp
+    ; 10. jal, general and short forms
+    jal r6, r1, r2
+    jal r6, r1, 4
+    jal r6, r1, -4
+    jal r6, r1
+    jal r0, r1
+    jal r6, r0, 0x3000
+    jal r6, r0, start
+    jal r6, pc, 0x100
+    jal r6, pc, -0x100
+    jal start
+    jal forward_jal
+    jal -5
+    jal 5
+forward_jal:
 
     ; 11. Pseudo instructions
     nop
@@ -162,13 +215,24 @@ forward_target:
     tst r1, 10
     teq r1, r2
     teq r1, 10
+    mrs r1, cr
+    mrs r1, pc
+    msr cr, r1
+    msr cr, 0
+    msr cr, 0x10
+    adr r1, start
+    adr r1, label_data
+
+    ; 11b. Control flow pseudo instructions: resolved targets go short, forward ones long
     jmp r1
     jmp start
-    jmp 0x4000
+    jmp far_target
+    jmp 4
     call r1
     call start
-    call 0x4000
+    call far_target
     ret
+far_target:
 
     ; 12. Constant Math Expressions
     add r1, (1 << 4) + 5
@@ -200,7 +264,7 @@ forward_target:
     addnw r1, r6, r2
     addnw r1, r7, r2
 
-    ; Test GPRs (r0-r7) in B position:
+    ; Test GPRs (r0-r7) in B position (r0 encodes as immediate 0):
     addnw r1, r2, r0
     addnw r1, r2, r1
     addnw r1, r2, r2
@@ -210,17 +274,34 @@ forward_target:
     addnw r1, r2, r6
     addnw r1, r2, r7
 
-    ; Test Special registers (pc, lr, sp, cr) in dest position (with immediate B):
-    addnw pc, r1, 0
-    addnw lr, r1, 0
-    addnw sp, r1, 0
+    ; Test special registers in dest position (addnw only) and in A position:
     addnw cr, r1, 0
-
-    ; Test Special registers (pc, lr, sp, cr) in A position (with immediate B):
     addnw r1, pc, 0
-    addnw r1, lr, 0
-    addnw r1, sp, 0
     addnw r1, cr, 0
+
+    ; 16. push/pop
+    push {r1}
+    push {r0}
+    push {r0, r1, r2, r3, r4, r5, r6, r7}
+    push {lr}
+    push {sp}
+    push {r1, r2, cr, pc}
+    push {cr}
+    push {pc}
+    push r1, r2
+    pop {r1}
+    pop {r0}
+    pop {r0, r7}
+    pop {pc}
+    pop {cr, pc}
+    pop {r1, r2, r3, r4, r5, r6, r7, cr, pc}
+    pop r4, r5
+
+    ; 17. cr bit set/clear
+    crset 1
+    crset 0xff
+    crclr 0x80
+    crclr 0
 
     ; 14. Data directives
 label_data:
