@@ -109,8 +109,8 @@ pointer is ever wanted, options 3 and 4 are obsolete.
 
 **Decided: adopted, both forms; lr = r6 by convention.** Rationale below.
 
-`isa.txt` already notes that the `L=0` long branches are synthesizable via `addnw` to
-pc. The linking form is synthesizable too, because reading `pc` as an operand yields
+The pre-`jal` ISA noted that its `L=0` long branches were synthesizable via `addnw` to
+pc. The linking form was synthesizable too, because reading `pc` as an operand yields
 the address of the *next* instruction:
 
 ```asm
@@ -133,7 +133,7 @@ that `bl` cannot express. Density matches `bl` everywhere:
 - `jal r6, r0, #imm16` — 2 words, absolute (same as `bl #imm`)
 - `jal r6, pc, #imm16` — 2 words, pc-relative (same as `bl #imm`; the
   position-independent far call, which is why the reclaim keeps a-special + imm16)
-- `ret` stays `addnw pc, lr, #0` — 1 word
+- `ret` is `jal r0, r6, #0` — 1 word (d = r0 discards the link; this is the plain jump)
 
 **Optional second form: `jal #simm11`** — a one-word pc-relative call with ±1024-word
 reach and the link register implied by ABI convention (the RISC-V `jal` / ARM `bl`
