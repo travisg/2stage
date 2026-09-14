@@ -33,28 +33,35 @@ impl Cpu {
         self.regs[reg.to_u8() as usize] = val;
     }
 
+    // NZCV occupy cr[15:12]; the low bits are control state.
+    const CR_N: u16 = 1 << 15;
+    const CR_Z: u16 = 1 << 14;
+    const CR_C: u16 = 1 << 13;
+    const CR_V: u16 = 1 << 12;
+    const CR_FLAGS: u16 = Self::CR_N | Self::CR_Z | Self::CR_C | Self::CR_V;
+
     pub fn get_nzcv(&self) -> (bool, bool, bool, bool) {
         let cr = self.read_reg(Reg::Cr);
-        let n = (cr & 8) != 0;
-        let z = (cr & 4) != 0;
-        let c = (cr & 2) != 0;
-        let v = (cr & 1) != 0;
+        let n = (cr & Self::CR_N) != 0;
+        let z = (cr & Self::CR_Z) != 0;
+        let c = (cr & Self::CR_C) != 0;
+        let v = (cr & Self::CR_V) != 0;
         (n, z, c, v)
     }
 
     pub fn set_nzcv(&mut self, n: bool, z: bool, c: bool, v: bool) {
-        let mut cr = self.read_reg(Reg::Cr) & !0xF;
+        let mut cr = self.read_reg(Reg::Cr) & !Self::CR_FLAGS;
         if n {
-            cr |= 8;
+            cr |= Self::CR_N;
         }
         if z {
-            cr |= 4;
+            cr |= Self::CR_Z;
         }
         if c {
-            cr |= 2;
+            cr |= Self::CR_C;
         }
         if v {
-            cr |= 1;
+            cr |= Self::CR_V;
         }
         self.write_reg(Reg::Cr, cr);
     }
@@ -405,8 +412,8 @@ mod tests {
 
         assert_eq!(cpu.read_reg(Reg::R(1)), 0);
         let cr = cpu.read_reg(Reg::Cr);
-        // NZCV = cr[3:0] -> N=0, Z=1, C=1, V=0 -> 0110 in binary -> 6
-        assert_eq!(cr & 0xF, 0b0110);
+        // NZCV = cr[15:12] -> N=0, Z=1, C=1, V=0 -> 0110
+        assert_eq!(cr >> 12, 0b0110);
 
         assert!(!cpu.step()); // Halts on invalid 0xFFFF
     }

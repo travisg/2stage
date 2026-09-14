@@ -8,7 +8,10 @@ condition reg NZCV
 
 special regs (only reachable through the 110is b-mode escape):
 pc  (special reg 0)
-cr  (special reg 3) - condition register NZCV (bottom 4 bits), future generic control register
+cr  (special reg 3) - control register. NZCV live in the top 4 bits (cr[15] = N,
+      cr[14] = Z, cr[13] = C, cr[12] = V). The low bits are reserved for control
+      state such as interrupt enable, kept low so they can be set and cleared with
+      a one-word and/or via msr/mrs and an imm4.
 special reg 1, 2, 4-7 unused, future expansion: interrupt state (saved pc/cr, vector base,
 banked interrupt sp), memory management, etc.
 
