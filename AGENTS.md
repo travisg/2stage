@@ -26,7 +26,7 @@ Key architectural facts:
 ## 2. Authoritative Documents
 
 - [isa.txt](isa.txt): The authoritative Instruction Set Architecture specification, detailed opcode bits, addressing modes, and pseudoinstructions. The RTL and emulators are implementations of it.
-- [rtl/problems.md](rtl/problems.md): Documented known bugs where the RTL deviates from the ISA (e.g. `add` includes carry, `hi`/`ls` test V instead of C, wrong carry on subtraction, `sbc` carry polarity inverted vs. ARM convention). The Rust emulator and Arduino emulator follow ARM-style semantics; the RTL currently does not in these cases. **Check this file before "fixing" a mismatch between implementations.**
+- [rtl/problems.md](rtl/problems.md): Status of the RTL relative to `isa.txt` — which ISA revision it implements, how to build programs for it, and any known deviations. **Check this file before "fixing" a mismatch between implementations.**
 - [isa-critique.md](isa-critique.md): Design-level review of the ISA, including stack pointer addressing limitations, opcode table layout, and expansion capabilities.
 
 ## 3. Codebase Directory Map
@@ -83,6 +83,7 @@ RTL simulation (requires Verilator; GTKWave for waveforms):
 
 ```bash
 make -C rtl        # build testbench + simulator
+make -C rtl alu-test  # verilate alu.v alone and check it against a C++ reference model
 make -C rtl sim    # run Vsim with src/test.hex loaded
 make -C rtl vcd    # run testbench, dump rtl/build/trace.vcd
 make -C rtl wave   # open trace in gtkwave (needs X11)

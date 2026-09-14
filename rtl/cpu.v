@@ -190,8 +190,8 @@ always_comb begin
                         /* pl */ 4'b0101: s2_to_s1_take_branch = !reg_cc_n;
                         /* vs */ 4'b0110: s2_to_s1_take_branch = reg_cc_v;
                         /* vc */ 4'b0111: s2_to_s1_take_branch = !reg_cc_v;
-                        /* hi */ 4'b1000: s2_to_s1_take_branch = reg_cc_v && !reg_cc_z;
-                        /* ls */ 4'b1001: s2_to_s1_take_branch = !reg_cc_v || reg_cc_z;
+                        /* hi */ 4'b1000: s2_to_s1_take_branch = reg_cc_c && !reg_cc_z;
+                        /* ls */ 4'b1001: s2_to_s1_take_branch = !reg_cc_c || reg_cc_z;
                         /* ge */ 4'b1010: s2_to_s1_take_branch = reg_cc_n == reg_cc_v;
                         /* lt */ 4'b1011: s2_to_s1_take_branch = reg_cc_n != reg_cc_v;
                         /* gt */ 4'b1100: s2_to_s1_take_branch = !reg_cc_z && (reg_cc_n == reg_cc_v);

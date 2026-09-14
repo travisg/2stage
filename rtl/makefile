@@ -22,6 +22,16 @@ $(SIMULATOR): $(SIM_SRC) $(SRC) sim.cpp
 	verilator -Wno-fatal --top-module sim --Mdir $(dir $@) -Icpu --exe sim.cpp --cc -CFLAGS "-DSIMULATION -DTRACE=0" --trace $(SIM_SRC) $(SRC)
 	make -C $(dir $@) -f Vsim.mk
 
+ALU_TEST := $(BUILD)/alu/Valu
+
+$(ALU_TEST): alu.v alu_test.cpp
+	mkdir -p $(dir $@)
+	verilator -Wall --top-module alu --Mdir $(dir $@) --exe alu_test.cpp --cc alu.v
+	make -C $(dir $@) -f Valu.mk
+
+alu-test: $(ALU_TEST)
+	./$(ALU_TEST)
+
 sim: $(SIMULATOR) $(BUILD)/test.hex
 	./$(SIMULATOR) -im $(BUILD)/test.hex
 
@@ -32,7 +42,7 @@ $(BUILD)/test.hex: ../src/test.hex
 	mkdir -p $(dir $@)
 	ln -f $< $@
 
-.PHONY: vcd wave sim
+.PHONY: vcd wave sim alu-test
 
 vcd: $(TESTBENCH)
 	cd $(BUILD); \
