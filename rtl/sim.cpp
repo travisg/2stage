@@ -68,34 +68,33 @@ int main(int argc, char **argv) {
     while (argc > 1) {
         if (!strcmp(argv[1], "-o")) {
 #if TRACE
-            if (argc < 2) {
+            if (argc < 3) {
                 fprintf(stderr,"error: -o requires argument\n");
                 return -1;
             }
             vcdname = argv[2];
             argv += 2;
             argc -= 2;
-            continue;
 #else
             fprintf(stderr,"error: no trace support\n");
             return -1;
 #endif
         } else if (!strcmp(argv[1], "-im")) {
-            if (argc < 2) {
-                fprintf(stderr, "error: -om requires argument\n");
+            if (argc < 3) {
+                fprintf(stderr, "error: -im requires argument\n");
                 return -1;
             }
             memname = argv[2];
             argv += 2;
-            argc -= 3;
+            argc -= 2;
         } else if (!strcmp(argv[1], "-om")) {
-            if (argc < 2) {
+            if (argc < 3) {
                 fprintf(stderr, "error: -om requires argument\n");
                 return -1;
             }
             omemname = argv[2];
             argv += 2;
-            argc -= 3;
+            argc -= 2;
         } else {
             break;
         }

@@ -41,14 +41,20 @@ parameter INSTANCE = 0;
 import "DPI-C" function void dpi_mem_write(input integer i, input integer addr, input integer data);
 import "DPI-C" function void dpi_mem_read(input integer i, input integer addr, output integer data);
 
-/* zero out or register the read */
+/* The DPI read lands in a temporary and is registered with a nonblocking
+ * assignment so rdata has the same one-cycle latency as memory.v; assigning
+ * the output argument straight to rdata is a blocking write that can be
+ * observed by the cpu in the same edge. */
+integer rdata_tmp;
+
 always_ff @(posedge clk) begin
     if (we) begin
         dpi_mem_write(INSTANCE, { 16'b0, waddr }, { 16'b0, wdata });
     end
 
     if (re) begin
-        dpi_mem_read(INSTANCE, { 16'b0, raddr }, { 16'b0, rdata });
+        dpi_mem_read(INSTANCE, { 16'b0, raddr }, rdata_tmp);
+        rdata <= rdata_tmp[DWIDTH-1:0];
     end
 end
 
