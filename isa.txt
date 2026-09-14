@@ -106,7 +106,10 @@ load/store ops:
     memory is 16-bit word-addressed. word accesses use the address directly.
 
     general form (11000 ldr, 11010 str, 11100 ldrb, 11101 strb) uses the alu format and
-    all of its b modes, with d as the data register:
+    all of its b modes, with d as the data register. d is always a general register:
+    s = 1 (special d) is reserved in every memory form, so cr is saved and restored
+    through a general register with mrs/msr. a may be special (pc-relative with an
+    imm16, for example).
 
         ldr/str   d, [a + b]
         ldrb/strb d, [a + b]
