@@ -127,20 +127,26 @@ push/pop ops:
 11111 10000000000
 54321 09876543210
 -----------------
-OOOOO P00Crrrrrrr
+OOOOO P0Crrrrrrrr
 
 push <reglist> (Full Descending: SP points to last occupied word, pre-decrement on push)
 pop  <reglist> (post-increment on pop)
 
-    rrrrrrr selects r1-r7, P and C select pc and cr. Bits 9:8 are reserved and must be
-    zero.
-    registers are pushed/pulled in order, low to high:
-        r1, r2, r3, r4, r5, r6, r7, cr, pc
+    rrrrrrrr selects r0-r7 (bit 0 = r0), C selects cr, P selects pc. Bit 9 is reserved
+    and must be zero.
+
+    Frame layout, lowest address first: r0, r1, ..., r7, cr, pc. push stores from the
+    highest register down (pc first, r0 last, so r0 ends up at sp); pop loads from sp
+    upward (r0 first, pc last, so the pc redirect is the final action). Interrupt entry
+    uses the same layout, so a handler returns with pop {cr, pc}.
+
+    r0 in the list: push stores a zero word (a pre-cleared slot), pop discards a word.
+
+    r7 in the list: all transfers use the instruction's internal address counter.
+    push stores r7's value from before the push started; pop writes the loaded value
+    to r7 after the last transfer, discarding the auto-incremented address.
 
     A function that clobbers r6 pushes it on entry and pops pc on exit.
-    (Note on r7: pushing r7 writes its value from before the push started. Popping r7
-    overwrites the stack pointer with the loaded value, discarding the auto-incremented
-    address).
 
 branch ops:
 11 1111 0000000000
@@ -165,7 +171,7 @@ Expansion spaces:
     3. b modes 111xx: four addressing modes usable by every alu-format op, including
        jal and the general load/store forms (candidates: post-increment / pre-decrement).
     4. Special registers 1, 2, 4-7.
-    5. push/pop bits 9:8.
+    5. push/pop bit 9.
 
 pseudo instructions:
     # Data Movement / Copies

@@ -34,8 +34,11 @@ Consequences that fall out:
   forms stay: `jal r6, pc, #imm16` (far call) and `addnw rX, pc, #imm16` (`adr`) are
   2 words via a-special + imm16. Four b-modes free rather than six.
 - **Register conventions:** r0 = zero, r6 = link, r7 = sp. Five free GPRs.
-- **push/pop** reglist covers r1–r7 (r7 keeps the existing "push writes the pre-push
-  value, pop overwrites" rule); special bits shrink to `P` and `C`, two bits free.
+- **push/pop** becomes `P0C rrrrrrrr`: the freed `S` bit goes to r0 (push stores a
+  zero word, pop discards one), making the reglist a uniform r7..r0 field; `C` moves
+  to bit 8, bit 9 is free. r7 keeps the old sp rules (push stores the pre-push value,
+  pop's loaded value wins at the end). Frame order is unchanged: r0 lowest, pc highest,
+  pc loaded last.
 - **Special regs:** only pc (0) and cr (3) remain; 1, 2, 4–7 free for interrupt state.
 
 Resulting opcode map:
@@ -44,8 +47,8 @@ Resulting opcode map:
 00000-01011  ALU ops (unchanged)
 01100  jal d, a, b        d <- next_pc; pc <- a + b   (no CC; ALU format)
 01101  jal #simm11        r6 <- pc+1; pc <- pc+1+simm11
-01110  pop  {reglist, P, C}
-01111  push {reglist, P, C}
+01110  pop  {r0-r7, cr, pc}    P0C rrrrrrrr
+01111  push {r0-r7, cr, pc}    P0C rrrrrrrr
 10CCCC oooooooooo         b<cond> #simm10   (CCCC != 1111)
 10 1111 xxxxxxxxxx        free (1024 encodings): reti/wfi/halt candidates
 11000  ldr  d, [rA + b]           general form, ALU b-modes
@@ -279,7 +282,7 @@ all landed:
 | `10 1111` block (10-bit payload, 1024 enc.) | all of it            | reti/wfi/halt, or a 2-register format  |
 | special reg slots                          | 6 of 8 (only pc, cr used) | epc, saved cr, int status, ivec, banked isp |
 | b-mode encodings                           | 4 x every ALU-format op | addressing modes only                |
-| push/pop `L`,`S` bits                      | 2                     | push/pop of epc / saved cr for nesting |
+| push/pop bit 9 (`S` went to r0)            | 1                     | push/pop of epc / saved cr for nesting |
 
 The slot count is 0 because `11xxx` is fully consumed by `11 L B M` with the byte
 forms kept, `01100` goes to the general `jal`, and `01101` to `jal #simm11`. It becomes
