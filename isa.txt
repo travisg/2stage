@@ -9,9 +9,9 @@ condition reg NZCV
 special regs (only reachable through the 110is b-mode escape):
 pc  (special reg 0)
 cr  (special reg 3) - control register. NZCV live in the top 4 bits (cr[15] = N,
-      cr[14] = Z, cr[13] = C, cr[12] = V). The low bits are reserved for control
-      state such as interrupt enable, kept low so they can be set and cleared with
-      a one-word and/or via msr/mrs and an imm4.
+      cr[14] = Z, cr[13] = C, cr[12] = V). cr[7:0] is the control byte, reserved
+      for state such as interrupt enable; crset/crclr set and clear its bits in one
+      word.
 special reg 1, 2, 4-7 unused, future expansion: interrupt state (saved pc/cr, vector base,
 banked interrupt sp), memory management, etc.
 
@@ -42,7 +42,7 @@ Note: condition flags not explicitly listed above, such as V for shifts, are pre
 01110 - pop  : pop a list of regs from stack
 01111 - push : push a list of regs on stack
 
-10xxx - branch (see below)
+10xxx - branch (see below); 10 1111 0 s mmmmmmmm is crset/crclr (see below)
 
 11000 - ldr  : d = memory(a + b)
 11001 - ldr  : d = memory(sp|pc + imm7)
@@ -175,12 +175,24 @@ branch ops:
 
     Longer and computed jumps and all calls are jal.
 
+cr bit ops (the nv condition, bit 9 = 0):
+11 1111 0 0 00000000
+54 3210 9 8 76543210
+--------------------
+10 1111 0 s mmmmmmmm
+
+    crset #mask (s = 1): cr[7:0] |= mask
+    crclr #mask (s = 0): cr[7:0] &= ~mask
+
+    One word, no ALU or flag involvement: cr[15:8] is untouched. Interrupt enable and
+    disable are a crset/crclr of the IE bit once control bits are assigned.
+
 unused:
-10 1111 xxxxxxxxxx  - the nv condition, 1024 encodings
+10 1111 1 xxxxxxxxx  - 512 encodings
 
 Expansion spaces:
     1. Opcodes 11110 and 11111: two full alu-format slots, held for multiply and divide.
-    2. The 10 1111 block: a 10 bit payload, suited to no-operand or two-register ops
+    2. The 10 1111 1 block: 512 encodings, suited to no-operand or two-register ops
        (interrupt return, wait-for-interrupt, halt).
     3. b modes 111xx: four addressing modes usable by every alu-format op, including
        jal and the general load/store forms (candidates: post-increment / pre-decrement).

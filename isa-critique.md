@@ -50,7 +50,8 @@ Resulting opcode map:
 01110  pop  {r0-r7, cr, pc}    P0C rrrrrrrr
 01111  push {r0-r7, cr, pc}    P0C rrrrrrrr
 10CCCC oooooooooo         b<cond> #simm10   (CCCC != 1111)
-10 1111 xxxxxxxxxx        free (1024 encodings): reti/wfi/halt candidates
+10 1111 0 s mmmmmmmm      crset/crclr #mask: cr[7:0] |= mask / &= ~mask
+10 1111 1 xxxxxxxxx       free (512 encodings): reti/wfi/halt candidates
 11000  ldr  d, [rA + b]           general form, ALU b-modes
 11001  ldr  d, [sp|pc + #imm7]    DDD S ooooooo, S: 0 = sp, 1 = pc
 11010  str  d, [rA + b]
@@ -315,10 +316,12 @@ already has:
 - **Return**: `pop {cr, pc}`, already encodable via the PLSC `C` + `P` bits. IE and pc
   are restored inside one uninterruptible multi-cycle instruction, so it is atomic;
   `reti` is a pseudo-instruction.
-- **Enable/disable**: the surviving mrs/msr-style escape pair on `cr`.
+- **Enable/disable**: `crset`/`crclr` of the IE bit — one word. (The alu route
+  cannot do this in one word: with cr as an operand the b field is consumed by the
+  escape, so `or cr, cr, #1` would be two words even if d and a could both be special.)
 - **Setup**: ivec base and status in special regs 4-7; once sp = r7 frees slot 2, it
   becomes a banked interrupt sp.
-- **wfi/halt**: two encodings in the `10 1111` block.
+- **wfi/halt**: two encodings in the `10 1111 1` block.
 
 One interaction: with `jal` making lr a convention (r6), a handler cannot rely on an
 architectural lr, so the stack-push entry model is the one that composes with the rest
