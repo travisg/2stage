@@ -5,12 +5,83 @@ separately in `rtl/problems.md`; this document focuses on the ISA specification 
 
 ---
 
+## Decisions
+
+The proposals in the Design Discussion below have been decided; that section is kept
+as the rationale. What was decided, and the ISA that results:
+
+1. **sp = r7.** The stack pointer lives in the register file. Special reg slot 2 and
+   the push/pop `S` bit are freed. Frame allocation, address-of-local and `[sp + imm4]`
+   are all one word with no special handling.
+2. **`jal` replaces the long-branch block.** `jal d, a, b` (`d ← next_pc; pc ← a + b`,
+   no CC) takes `01100`; one-word `jal #simm11` takes `01101`. The `10 1111` block and
+   the L bit retire. **lr is a convention: r6.** `jal #simm11` links to r6 in hardware
+   (the RISC-V `c.jal` shape). Special reg slot 1 and the push/pop `L` bit are freed.
+   `jal` with `d = r0` is the plain computed jump, so pc is never written through the
+   escape: `ret` is `jal r0, r6, #0`, `jmp rX` is `jal r0, rX, #0`.
+3. **Memory quadrant, byte forms in the general form only.** `ldr`/`str` move to
+   `110LM`; `ldrb`/`strb` take `1110L`; `1111x` is held for mul/div.
+4. **Byte addresses are true byte addresses.** For `ldrb`/`strb`, `ea = rA + b` is a
+   16-bit byte address: word `ea >> 1`, byte `ea & 1`, even address = low byte. A
+   register holds a real byte pointer; word↔byte pointer conversion is a shift. Byte
+   reach is the low 32K words. `ldrb` zero-extends; `strb` writes the low 8 bits of
+   `d` into the selected byte (byte enables or read-modify-write on the word bus).
+
+Consequences that fall out:
+
+- **b-field reclaim proceeds** (it was gated on 1 and 2). pc-relative *long* forms
+  (`addnw rX, pc, #imm16`, `jal r6, pc, #imm16`) go away since a-special now forces
+  `b = 0`; far calls are absolute (`jal r6, r0, #imm16`), address-of-label is `mov rX,
+  #label`. Position independence is not a goal.
+- **Register conventions:** r0 = zero, r6 = link, r7 = sp. Five free GPRs.
+- **push/pop** reglist covers r1–r7 (r7 keeps the existing "push writes the pre-push
+  value, pop overwrites" rule); special bits shrink to `P` and `C`, two bits free.
+- **Special regs:** only pc (0) and cr (3) remain; 1, 2, 4–7 free for interrupt state.
+
+Resulting opcode map:
+
+```
+00000-01011  ALU ops (unchanged)
+01100  jal d, a, b        d <- next_pc; pc <- a + b   (no CC; ALU format)
+01101  jal #simm11        r6 <- pc+1; pc <- pc+1+simm11
+01110  pop  {reglist, P, C}
+01111  push {reglist, P, C}
+10CCCC oooooooooo         b<cond> #simm10   (CCCC != 1111)
+10 1111 xxxxxxxxxx        free (1024 encodings): reti/wfi/halt candidates
+11000  ldr  d, [rA + b]           general form, ALU b-modes
+11001  ldr  d, [sp|pc + #imm7]    DDD S ooooooo, S: 0 = sp, 1 = pc
+11010  str  d, [rA + b]
+11011  str  d, [sp|pc + #imm7]
+11100  ldrb d, [rA + b]           byte address
+11101  strb d, [rA + b]           byte address
+11110  free (mul)
+11111  free (div)
+```
+
+b-field after the reclaim:
+
+```
+0XXXX   imm4 (signed; unsigned for shifts)
+10BBB   reg, BBB != 0
+10000   imm16 in next word, normal regs
+1100s   special access, b = 0: s=0 a-special (read), s=1 d-special (write)
+1101x   free
+111xx   free
+```
+
+With sp in the regfile, the `[sp + #imm7]` form is reach (0–127 vs imm4's -8..7),
+not a density fix; the `[pc + #imm7]` half is the literal-pool enabler.
+
+---
+
 ## Design Discussion
 
 (Settled questions — r0 = zero and the CC-free `addnw` — have been reviewed and kept;
 their justifications were removed from this document once the decisions were final.)
 
 ### Severe instruction bloat for stack-relative addressing
+
+**Decided: option 2 (sp = r7).** Rationale below.
 
 Because `sp` (Special Reg 2) is not in the main register file, any ALU or Load/Store operation that uses `sp` as the base register (the `a` operand) must use the `11ida` encoding in the `b` field to toggle the special register bank (`a=1`). Because the `b` field is entirely consumed by the `11ida` escape code, the actual offset applied must be either `0` (if `i=0`) or the next 16-bit word (if `i=1`).
 
@@ -26,14 +97,14 @@ Consequently, the ISA completely loses the ability to use the 4-bit immediate of
 
 4. **ISA mitigation 3 (Reinterpret `a=r0` in ldr/str as sp):** For loads and stores, the `a = r0` encodings are nearly dead space: `[r0 + rB]` is fully redundant with `[rB + #0]`, and `[r0 + imm4]` is a marginal 16-word absolute window at 0xFFF8-0x0007. Redefine, *for ldr/str only, in the non-escape `b` modes*, `a`-field = 000 to mean **sp**. This yields one-word `ldr/str d, [sp + #imm4]` *and* `ldr/str d, [sp + rB]` (which no other option provides — useful for arrays on the stack), keeps all 7 GPRs, and consumes zero opcode space. Keeping the `11ida` escape's `a=000` as true r0 preserves the useful 2-word absolute form `ldr d, [#addr16]`. Costs: a decode special case (`op` is ldr/str, `a==000`, `b` not escape), and sp arithmetic remains 2-word — pair with the fp convention or accept 2-word frame setup in prologues.
 
-**Recommendation:** adopt option 1 now (it's free). The memory-quadrant proposal below
-supersedes this ranking for the load/store half of the problem: its `[sp + #imm7]` form
-is option 3 done properly (part of a coherent format family, paid for by the space `jal`
-refunds) and it obsoletes option 4 entirely. What remains for the options above is sp
-*arithmetic* — option 2 (sp = r7) is still the only thing that makes `sub sp, sp, #n`
-one word, so it reduces to a question of frame-setup density vs. a 6-GPR pool.
+Option 2 was chosen because it is the only one that also makes sp *arithmetic*
+(`sub sp, sp, #n`) one word; the memory quadrant's `[sp + #imm7]` form then adds
+reach on top. Option 1 remains available as a per-function convention if a frame
+pointer is ever wanted, options 3 and 4 are obsolete.
 
 ### Synthesizing branches: `jal` and retiring the long-branch block
+
+**Decided: adopted, both forms; lr = r6 by convention.** Rationale below.
 
 `isa.txt` already notes that the `L=0` long branches are synthesizable via `addnw` to
 pc. The linking form is synthesizable too, because reading `pc` as an operand yields
@@ -57,7 +128,8 @@ that `bl` cannot express. Density matches `bl` everywhere:
 
 - `jal r6, rX, #0` — 1 word (reg target, same as `bl rX`)
 - `jal r6, r0, #imm16` — 2 words, absolute (same as `bl #imm`)
-- `jal r6, pc, #imm16` — 2 words, pc-relative (same as `bl #imm`)
+- `jal r6, pc, #imm16` — 2 words, pc-relative (same as `bl #imm`; dropped by the
+  b-field reclaim, which forces `b = 0` with a-special — far calls are absolute)
 - `ret` stays `addnw pc, lr, #0` — 1 word
 
 **Optional second form: `jal #simm11`** — a one-word pc-relative call with ±1024-word
@@ -80,6 +152,9 @@ leaves 5 free GPRs — exactly PDP-11 territory (r0–r5, sp, pc), so there is p
 but it interacts directly with the stack-option choice above.
 
 ### A memory quadrant: moving `ldr`/`str` into `11xxx`
+
+**Decided: adopted, with byte forms in the general form only** (`110LM` + `1110L`,
+`1111x` held for mul/div). Rationale below.
 
 Moving `ldr`/`str` out of `01100`/`01101` into `11xxx` is, by itself, slot-neutral:
 all 24 non-branch top-level slots carry the same 11 payload bits, so relocation frees
@@ -124,6 +199,9 @@ emulator is the only implementation tracking it, churn is as cheap as it will ev
 be, and the orthogonal-quadrant decode is a lasting win. **Recommended: do the move.**
 
 ### Reclaiming the `b` field: a stricter escape
+
+**Decided: proceeds** — its prerequisites (sp = r7, `jal`) are decided. Rationale
+below.
 
 Could the `11ida` escape be restricted (e.g. forbid d and a special simultaneously) to
 win encodings back? On the *current* ISA, no — walking all 8 combos against real uses:
@@ -187,6 +265,9 @@ one-word (`imm4`) or synthesized via the imm16 mode once sp is a normal register
 
 ### Post-program budget: room for mul/div and interrupts
 
+**Decided: option 1's middle layout** — `11110`/`11111` are held for mul/div. The
+interrupt sketch is not yet decided.
+
 What remains once sp = r7, `jal`, the memory quadrant and the b-field reclaim have
 all landed:
 
@@ -243,18 +324,15 @@ atomically — one encoding in `10 1111`, still cheap.
 
 ## Minor / Cosmetic
 
-- The `11xxx` opcode space (8 slots, 25% of the table) is completely unused — the
-  primary expansion space. The memory-quadrant proposal above is one way to lay it
-  out; the post-program budget section covers how multiply and byte access share it.
+- The `11xxx` opcode space is now the memory quadrant, with `11110`/`11111` held
+  for multiply and divide (see Decisions).
 - The escape combination `11ida = 11000` (i=0, d=0, a=0) is redundant with immediate
   `#0`, as is `b = r0` in register mode — see the b-field reclaim section above for
   the full accounting; reserving `11000` is the only step worth taking early.
 - Shift immediates being unsigned 4-bit means `ror #8` (byte swap) is a single word —
   a nice property worth preserving through any encoding changes.
-- No byte-level `ldrb`/`strb`. All memory operations are 16-bit word-sized, which
-  makes string operations and byte-oriented I/O awkward. The memory-quadrant B bit
-  provides encoding room, but the byte-address semantics on a word-addressed bus
-  remain an open design question.
+- `ldrb`/`strb` exist only in the general `[rA + b]` form with true byte addresses
+  (see Decisions); byte reach is the low 32K words, which covers any real build.
 - No interrupt/exception mechanism is described at the ISA level, making the CPU
   unsuitable for any OS or interrupt-driven use without out-of-band additions. The
   post-program budget section sketches a zero-opcode design (push cr/pc on entry,
