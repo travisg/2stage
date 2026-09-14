@@ -38,4 +38,33 @@ impl Bus {
             std::io::stdout().flush().unwrap();
         }
     }
+
+    // Byte addressing: word = addr >> 1, byte 0 is the low 8 bits of the word.
+    // A 16 bit byte address only reaches words 0-0x7FFF; the MMIO guard covers
+    // any future widening (byte access to MMIO is undefined: reads 0, writes are dropped).
+
+    pub fn read_byte(&self, addr: u16) -> u8 {
+        let word = addr >> 1;
+        let val = if word < 0xF000 {
+            (self.memory[word as usize] >> ((addr & 1) * 8)) as u8
+        } else {
+            0
+        };
+        if self.trace_mem {
+            println!("Mem ReadB: [{:#06x}] -> {:#04x}", addr, val);
+        }
+        val
+    }
+
+    pub fn write_byte(&mut self, addr: u16, val: u8) {
+        if self.trace_mem {
+            println!("Mem WriteB: [{:#06x}] <- {:#04x}", addr, val);
+        }
+        let word = addr >> 1;
+        if word < 0xF000 {
+            let shift = (addr & 1) * 8;
+            let old = self.memory[word as usize];
+            self.memory[word as usize] = (old & !(0xFF << shift)) | ((val as u16) << shift);
+        }
+    }
 }
