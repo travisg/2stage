@@ -753,7 +753,7 @@ class Console {
     void convert_hex(int value, int address);
 
     char *ptr; // dummy character pointer used by strtol
-}; // end of Console class definition
+};             // end of Console class definition
 
 Console::Console() { // Console constructor
 }
