@@ -255,6 +255,7 @@ wire [15:0] cpu_wdata;
 wire [15:0] cpu_rdata;
 wire cpu_re;
 wire cpu_we;
+wire [1:0] cpu_be;
 
 wire in_clk = CLOCK_50;
 
@@ -278,7 +279,8 @@ cpu cpu0(
     .re(cpu_re),
     .we(cpu_we),
     .wdata(cpu_wdata),
-    .rdata(cpu_rdata)
+    .rdata(cpu_rdata),
+    .be(cpu_be)
 );
 
 wire [15:0] mem_addr;
@@ -287,7 +289,8 @@ wire [15:0] mem_rdata;
 wire mem_re;
 wire mem_we;
 
-memory #(.AWIDTH(8), .MEMH_FILE("../test.hex"))
+/* MEMH_FILE is relative to the project dir */
+memory #(.AWIDTH(16), .MEMH_FILE("../../src/test.hex"))
 mem(
     .clk(clk),
     .rst(rst),
@@ -298,7 +301,8 @@ mem(
 
     .waddr(mem_addr),
     .wdata(mem_wdata),
-    .we(mem_we)
+    .we(mem_we),
+    .be(cpu_be)
 );
 
 wire io_addr;
@@ -335,7 +339,7 @@ always_comb begin
     // defaults for memory
     mem_re = 0;
     mem_we = 0;
-    mem_addr = { 8'd0, cpu_addr };
+    mem_addr = cpu_addr;
     mem_wdata = cpu_wdata;
 
     // defaults for io

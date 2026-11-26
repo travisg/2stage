@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <deploy
- date="2015.12.19.19:55:21"
+ date="2022.12.29.22:02:34"
  outputDirectory="/home/geist/svn/2stage/rtl/de2-115/jtag/">
  <perimeter>
   <parameter
@@ -92,12 +92,12 @@
  </perimeter>
  <entity
    path=""
-   parameterizationKey="jtag:1.0:AUTO_DEVICE=EP4CE115F29C7,AUTO_DEVICE_FAMILY=Cyclone IV E,AUTO_DEVICE_SPEEDGRADE=7,AUTO_GENERATION_ID=1450583721,AUTO_UNIQUE_ID=(altera_virtual_jtag:15.1:CREATE_PRIMITIVE_JTAG_STATE_SIGNAL_PORTS=false,device_family=Cyclone IV E,gui_use_auto_index=true,sld_auto_instance_index=YES,sld_instance_index=0,sld_ir_width=2)"
+   parameterizationKey="jtag:1.0:AUTO_DEVICE=EP4CE115F29C7,AUTO_DEVICE_FAMILY=Cyclone IV E,AUTO_DEVICE_SPEEDGRADE=7,AUTO_GENERATION_ID=1672380154,AUTO_UNIQUE_ID=(altera_virtual_jtag:22.1:CREATE_PRIMITIVE_JTAG_STATE_SIGNAL_PORTS=false,device_family=Cyclone IV E,gui_use_auto_index=true,sld_auto_instance_index=YES,sld_instance_index=0,sld_ir_width=2)"
    instancePathKey="jtag"
    kind="jtag"
    version="1.0"
    name="jtag">
-  <parameter name="AUTO_GENERATION_ID" value="1450583721" />
+  <parameter name="AUTO_GENERATION_ID" value="1672380154" />
   <parameter name="AUTO_DEVICE" value="EP4CE115F29C7" />
   <parameter name="AUTO_DEVICE_FAMILY" value="Cyclone IV E" />
   <parameter name="AUTO_UNIQUE_ID" value="" />
@@ -113,7 +113,7 @@
   </sourceFiles>
   <childSourceFiles>
    <file
-       path="/opt/altera/15.1/ip/altera/sld/jtag/altera_virtual_jtag/altera_virtual_jtag_hw.tcl" />
+       path="/mnt/nas/homes/geist/apps/intelFPGA_lite/22.1std/ip/altera/sld/jtag/altera_virtual_jtag/altera_virtual_jtag_hw.tcl" />
   </childSourceFiles>
   <messages>
    <message level="Debug" culprit="jtag">queue size: 0 starting:jtag "jtag"</message>
@@ -136,10 +136,10 @@
  </entity>
  <entity
    path="submodules/"
-   parameterizationKey="altera_virtual_jtag:15.1:CREATE_PRIMITIVE_JTAG_STATE_SIGNAL_PORTS=false,device_family=Cyclone IV E,gui_use_auto_index=true,sld_auto_instance_index=YES,sld_instance_index=0,sld_ir_width=2"
+   parameterizationKey="altera_virtual_jtag:22.1:CREATE_PRIMITIVE_JTAG_STATE_SIGNAL_PORTS=false,device_family=Cyclone IV E,gui_use_auto_index=true,sld_auto_instance_index=YES,sld_instance_index=0,sld_ir_width=2"
    instancePathKey="jtag:.:virtual_jtag_0"
    kind="altera_virtual_jtag"
-   version="15.1"
+   version="22.1"
    name="sld_virtual_jtag">
   <parameter name="sld_auto_instance_index" value="YES" />
   <parameter name="sld_instance_index" value="0" />
@@ -151,7 +151,7 @@
   <childGeneratedFiles/>
   <sourceFiles>
    <file
-       path="/opt/altera/15.1/ip/altera/sld/jtag/altera_virtual_jtag/altera_virtual_jtag_hw.tcl" />
+       path="/mnt/nas/homes/geist/apps/intelFPGA_lite/22.1std/ip/altera/sld/jtag/altera_virtual_jtag/altera_virtual_jtag_hw.tcl" />
   </sourceFiles>
   <childSourceFiles/>
   <instantiator instantiator="jtag" as="virtual_jtag_0" />
