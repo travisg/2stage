@@ -2,6 +2,7 @@
 build*/
 *.swp
 *~
+*.bak
 tags
 TAGS
 cscope.out
@@ -13,6 +14,36 @@ local.mk
 *.hex
 *.hex2
 *.gtkw
+*.vcd
 parsetab.py
 compile_commands.json
 target/
+__pycache__/
+
+# clangd
+.cache/
+
+# Quartus generated
+rtl/de2-115/db/
+rtl/de2-115/incremental_db/
+rtl/de2-115/output_files/
+rtl/de2-115/simulation/
+rtl/de2-115/.qsys_edit/
+rtl/de2-115/ip_upgrade_port_diff_reports/
+rtl/de2-115/jtag/simulation/
+rtl/de2-115/*.BAK.qsys
+rtl/de2-115/*.qws
+rtl/de2-115/*.rpt
+rtl/de2-115/*.qdf
+rtl/de2-115/serv_req_info.txt
+rtl/de2-115/*/*.csv
+rtl/de2-115/*/*.spd
+rtl/de2-115/jtag/jtag_generation_previous.rpt
+
+# Vivado generated
+rtl/nexsys-a7/*.cache/
+rtl/nexsys-a7/*.hw/
+rtl/nexsys-a7/*.ip_user_files/
+rtl/nexsys-a7/*.runs/
+rtl/nexsys-a7/*.sim/
+rtl/nexsys-a7/*.srcs/sources_1/imports/
