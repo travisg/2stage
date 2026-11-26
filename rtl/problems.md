@@ -10,9 +10,14 @@ images word for word; keep it passing. `make -C rtl alu-test` checks the ALU alo
 
 Known gaps relative to the emulator:
 
-- Reserved encodings (b mode `111xx`, opcodes `11110`/`11111`, `10 1111 1`, special
-  registers 1/2/4-7, special d outside addnw, pc as d) execute as nops; the emulator
-  halts on them.
+- The emulator halts on reserved encodings; the RTL does not trap them. Some are nops,
+  the rest decode their reserved fields as don't-care:
+  - nops: opcodes `11110`/`11111`, `10 1111 1`, jal with special d, and any alu op with
+    special d other than `addnw cr` (flags are left alone too).
+  - b mode `111xx` runs the op with b = 0.
+  - special registers 1/2/4-7 as a read as 0.
+  - load/store with special d uses the general register in the D field.
+  - push/pop ignore bit 9.
 - There is no halt: a branch to self spins, so `Vsim` runs to its cycle limit.
 - pop takes two bus cycles per register (address, then data); push takes one.
 - `de2-115/top.v` predates the `be` (byte enable) output on the cpu and the `be` input

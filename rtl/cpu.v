@@ -316,12 +316,13 @@ always_comb begin
             state_next = DECODE;
 
             if (is_alu) begin
-                reg_cr_next[15:12] = alu_cc;
                 if (d_special) begin
-                    // msr: only addnw may write a special register, and only cr is writable
+                    // msr: only addnw may write a special register, and only cr is
+                    // writable; every other special d is reserved and leaves cr alone
                     if (alu_op_field == 4'b0000 && reg_d == 3'd3)
                         reg_cr_next = alu_result;
                 end else begin
+                    reg_cr_next[15:12] = alu_cc;
                     do_reg_writeback = 1;
                     writeback_result = alu_result;
                 end
