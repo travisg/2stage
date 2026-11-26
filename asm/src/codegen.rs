@@ -309,7 +309,7 @@ impl Codegen {
                 }
                 let string = format!(".{} '{}'", name, s);
 
-                if name.starts_with("ascii") {
+                if name == "ascii" || name == "asciiz" {
                     for b in bytes {
                         data.push(b as u16);
                     }
@@ -320,12 +320,8 @@ impl Codegen {
                     let mut i = 0;
                     while i < bytes.len() {
                         let pair = [bytes[i], bytes[i + 1]];
-                        let word = if cfg!(target_endian = "little") {
-                            u16::from_le_bytes(pair)
-                        } else {
-                            u16::from_be_bytes(pair)
-                        };
-                        data.push(word);
+                        // byte 0 of a word is its low 8 bits (isa.txt)
+                        data.push(u16::from_le_bytes(pair));
                         i += 2;
                     }
                 }

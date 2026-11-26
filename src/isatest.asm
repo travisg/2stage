@@ -863,6 +863,20 @@ two_word_ok:
 two_word_done:
     str r1, RES + 137            // 7700
 
+    // 11. .asciibz packs two bytes per word, byte 0 in the low half
+    mov r1, str_packed
+    ldr r2, r1, 0
+    str r2, RES + 138            // 6548
+    lsl r1, 1
+    ldrb r2, r1, 0
+    str r2, RES + 139            // 0048
+    ldrb r2, r1, 1
+    str r2, RES + 140            // 0065
+    ldrb r2, r1, 2
+    str r2, RES + 141            // 0079
+    ldrb r2, r1, 3
+    str r2, RES + 142            // 0000, terminator
+
 die:
     b die
 
@@ -904,3 +918,5 @@ data:
 bytes:
     .word 0x1234
     .word 0x0000
+str_packed:
+    .asciibz "Hey"
