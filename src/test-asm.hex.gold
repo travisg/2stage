@@ -312,3 +312,16 @@ bc00 // 0x0128 crclr 0x0
 6554 // 0x0137 .asciibz 'Term'
 6d72
 0000
+c153 // 0x013a ldr r1, r2, r3
+c14c // 0x013b ldr r1, r2, 0xfffffffc
+c150 // 0x013c ldr r1, r2, 0x1f4
+01f4
+c140 // 0x013e ldr r1, r2
+c110 // 0x013f ldr r1, 0x1000
+1000
+c914 // 0x0141 ldr r1, r7, 0x14
+c11a // 0x0142 ldr r1, pc, lit
+ff3b
+d900 // 0x0144 str r1, r7
+e233 // 0x0145 ldrb r2, r1, r3
+eb22 // 0x0146 strb r3, r1, 0x2

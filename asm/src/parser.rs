@@ -126,13 +126,13 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
             .then_ignore(just('\'')));
 
     let arg = choice((
-        reg.map(Arg::Reg),
+        reg.clone().map(Arg::Reg),
         string.map(Arg::String),
         just('#').ignore_then(expr.clone()).map(Arg::Expr),
         expr.clone().map(Arg::Expr),
     ));
 
-    let args = arg
+    let args = arg.clone()
         .separated_by(just(',').padded_by(space.clone()))
         .collect::<Vec<_>>();
 
@@ -142,11 +142,58 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
         just('}').padded_by(space.clone()),
     );
 
+    // Memory operands may be bracketed: `[a]`, `[a + b]`, `[a - expr]` or `[expr]`.
+    // They flatten to the comma form (`a, b`), so `ldr r1, [r2 + 4]` is `ldr r1, r2, 4`.
+    let mem_operand = choice((
+        reg.then(
+            choice((
+                just('+').padded_by(space.clone()).ignore_then(arg.clone()),
+                just('-')
+                    .padded_by(space.clone())
+                    .ignore_then(just('#').or_not())
+                    .ignore_then(expr.clone())
+                    .map(|e| Arg::Expr(Expr::Neg(Box::new(e)))),
+            ))
+            .or_not(),
+        )
+        .map(|(r, b)| {
+            let mut v = vec![Arg::Reg(r)];
+            v.extend(b);
+            v
+        }),
+        just('#').or_not().ignore_then(expr.clone()).map(|e| vec![Arg::Expr(e)]),
+    ))
+    .delimited_by(
+        just('[').then(space.clone()),
+        space.clone().then(just(']')),
+    )
+    .map(|v| (v, true));
+
+    let operands = mem_operand
+        .or(arg.clone().map(|a| (vec![a], false)))
+        .separated_by(just(',').padded_by(space.clone()))
+        .collect::<Vec<_>>();
+
     let instruction = ident()
         .map(|s: &str| s.to_string())
         .then_ignore(space.clone())
-        .then(braced_args.or(args.clone()))
-        .map(|(name, args)| Stmt::Instruction(Instruction { name, args }));
+        .then(
+            braced_args
+                .map(|a| (a, false))
+                .or(operands.map(|ops: Vec<(Vec<Arg>, bool)>| {
+                    let bracketed = ops.iter().any(|(_, b)| *b);
+                    (ops.into_iter().flat_map(|(a, _)| a).collect(), bracketed)
+                })),
+        )
+        .validate(|(name, (args, bracketed)), e, emitter| {
+            if bracketed && !matches!(name.as_str(), "ldr" | "str" | "ldrb" | "strb") {
+                emitter.emit(Rich::custom(
+                    e.span(),
+                    format!("{}: [ ] operands are only for ldr/str/ldrb/strb", name),
+                ));
+            }
+            Stmt::Instruction(Instruction { name, args })
+        });
 
     let directive = just('.')
         .ignore_then(ident().map(|s: &str| s.to_string()))

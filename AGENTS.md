@@ -103,6 +103,8 @@ emu/target/release/emu --dump-mem ram.bin <file.bin>   # write final RAM (0xF000
 
 `asm` pipes input through the standard `cpp` preprocessor (so `.asm` files may use `#define`/`#include`), parses with Chumsky ([asm/src/parser.rs](asm/src/parser.rs)), and does label/fixup resolution in [asm/src/codegen.rs](asm/src/codegen.rs). Instruction encodings live in [asm/src/isa.rs](asm/src/isa.rs); the emulator's decoder is [emu/src/decode.rs](emu/src/decode.rs) — a change to one usually requires a matching change in the other, plus [rtl/cpu.v](rtl/cpu.v)/[rtl/alu.v](rtl/alu.v), and re-running `make test` (and `make update-gold` if the new encoding is intentional).
 
+Memory operands take either the isa.txt bracket form or plain comma operands: `ldr r1, [r2 + 4]` is `ldr r1, r2, 4`, and `[a - expr]`, `[a]` and `[expr]` also work. Brackets are rejected on non-memory instructions.
+
 Output formats: `-o` raw binary, `-x` hex, `-X` "hex2" alternate format. `src/makefile` builds all three for every `.asm` file.
 
 ## 6. Commit Message Style Guide

@@ -313,3 +313,15 @@ label_data:
     .asciiz "Zero"
     .asciib "Pack"
     .asciibz "Term"
+
+    ; 15. Bracketed memory operands (same encodings as the comma form)
+    ldr r1, [r2 + r3]
+    ldr r1, [r2 - 4]
+    ldr r1, [r2 + #500]
+    ldr r1, [r2]
+    ldr r1, [0x1000]
+    ldr r1, [sp + 20]
+    ldr r1, [pc + lit]
+    str r1, [sp]
+    ldrb r2, [r1 + r3]
+    strb r3, [r1 + 2]
