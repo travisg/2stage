@@ -23,8 +23,9 @@
 `timescale 1ns/1ns
 
 /*
- * ALU for the alu-format ops. op is the low 4 bits of the 5 bit opcode; the
- * load/store entries only compute the address (a + b) and leave the flags alone.
+ * ALU for the alu-format ops. op is the low 4 bits of the 5 bit opcode. jal and
+ * the load/store ops use addnw (a + b, flags untouched) for the target or address;
+ * the cpu never presents op values above OP_ROR.
  *
  * Flags follow the ARM convention: C after sub/sbc is 1 when no borrow occurred
  * (sub is a + ~b + 1, sbc is a + ~b + C), shifts move the last bit shifted out into
@@ -55,13 +56,11 @@ localparam OP_LSL   = 4'b1000;
 localparam OP_LSR   = 4'b1001;
 localparam OP_ASR   = 4'b1010;
 localparam OP_ROR   = 4'b1011;
-localparam OP_LDR   = 4'b1100;
-localparam OP_STR   = 4'b1101;
 
 /* cc is { N, Z, C, V } */
 wire c_in = cc_in[1];
 
-/* adder shared by add/adc/sub/sbc/addnw/ldr/str: a + b_eff + cin_eff */
+/* adder shared by add/adc/sub/sbc/addnw: a + b_eff + cin_eff */
 wire is_sub = (op == OP_SUB) || (op == OP_SBC);
 wire [WIDTH-1:0] b_eff = is_sub ? ~b : b;
 logic cin_eff;
@@ -100,7 +99,7 @@ always_comb begin
     result = 16'bX;
 
     case (op)
-        OP_ADDNW, OP_LDR, OP_STR: begin
+        OP_ADDNW: begin
             result = sum[WIDTH-1:0];
         end
         OP_ADD, OP_ADC, OP_SUB, OP_SBC: begin

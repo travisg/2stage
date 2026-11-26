@@ -13,12 +13,12 @@
 
 enum {
     OP_ADDNW, OP_ADD, OP_ADC, OP_SUB, OP_SBC, OP_AND, OP_OR, OP_XOR,
-    OP_LSL, OP_LSR, OP_ASR, OP_ROR, OP_LDR, OP_STR, OP_COUNT
+    OP_LSL, OP_LSR, OP_ASR, OP_ROR, OP_COUNT
 };
 
 static const char *op_names[OP_COUNT] = {
     "addnw", "add", "adc", "sub", "sbc", "and", "or", "xor",
-    "lsl", "lsr", "asr", "ror", "ldr", "str",
+    "lsl", "lsr", "asr", "ror",
 };
 
 /* cc is { N, Z, C, V } */
@@ -31,7 +31,7 @@ static int ref(int op, uint16_t a, uint16_t b, int cc_in, uint16_t *result) {
     bool wb_nz = false, wb_c = false, wb_v = false;
 
     switch (op) {
-    case OP_ADDNW: case OP_LDR: case OP_STR:
+    case OP_ADDNW:
         d = a + b;
         break;
     case OP_ADD: case OP_ADC: {
