@@ -20,8 +20,6 @@ Known gaps relative to the emulator:
   - push/pop ignore bit 9.
 - There is no halt: a branch to self spins, so `Vsim` runs to its cycle limit.
 - pop takes two bus cycles per register (address, then data); push takes one.
-- `de2-115/top.v` predates the `be` (byte enable) output on the cpu and the `be` input
-  on `memory`; it needs rewiring before the FPGA build is attempted.
 
 ## ALU and flags
 

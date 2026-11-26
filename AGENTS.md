@@ -8,7 +8,7 @@ Welcome! This file serves as a map and technical orientation for any AI agent or
 
 This project implements a simple **2-stage pipelined CPU** (fetch and execute/writeback stages) with three parallel implementations of the same ISA:
 
-- **`rtl/`** — Verilog RTL, simulated with Verilator, deployed to an Altera DE2-115 FPGA (`rtl/de2-115/`)
+- **`rtl/`** — Verilog RTL, simulated with Verilator, deployed to an Altera DE2-115 (`rtl/de2-115/`, Quartus 22.1) and a Digilent Nexys A7-100T (`rtl/nexsys-a7/`, Vivado 2025.1)
 - **`emu/`** — Rust cycle-oriented emulator
 - **`arduino/`** — ESP32/ESP8266 sketch for loading binaries into the FPGA (contains its own small emulator)
 
@@ -35,7 +35,9 @@ Key architectural facts:
 - [rtl/cpu.v](rtl/cpu.v): Main CPU core pipeline implementation (Fetch and Execute stages).
 - [rtl/alu.v](rtl/alu.v): Arithmetic Logic Unit (adds, subtracts, logical operations, rotates/shifts).
 - [rtl/regfile.v](rtl/regfile.v): General purpose and special register files.
-- [rtl/memory.v](rtl/memory.v): Simulator RAM memory module.
+- [rtl/memory.v](rtl/memory.v): RAM for the testbench and the FPGA tops; Quartus and Vivado each need their own byte-lane coding to infer block RAM, chosen by `ALTERA_RESERVED_QIS`.
+- [rtl/de2-115/top.v](rtl/de2-115/top.v): DE2-115 top: RAM below `0xF000`, UART at `0xF000`.
+- [rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv](rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv): Nexys A7 top: cpu at 50 MHz from an MMCM, 32K words of RAM, `sw[0]` slow-steps the cpu, bus on the 7 segment display.
 - [rtl/sim.v](rtl/sim.v) & [rtl/dpi_memory.v](rtl/dpi_memory.v): Simulation-specific Verilog wrappers.
 
 ### Rust Assembler
@@ -89,6 +91,13 @@ make -C rtl check     # run src/isatest.asm and src/test.asm on emulator and RTL
 make -C rtl sim    # run Vsim with src/test.hex loaded
 make -C rtl vcd    # run testbench, dump rtl/build/trace.vcd
 make -C rtl wave   # open trace in gtkwave (needs X11)
+```
+
+FPGA builds load `src/test.hex` into RAM at synthesis (`$readmemh`), so run `make -C src` first; a missing hex is only a warning and gives an empty RAM.
+
+```bash
+cd rtl/de2-115 && quartus_sh --flow compile 2stage -c top
+cd rtl/nexsys-a7 && vivado nexsys-a7.xpr   # or -mode batch with a script; give batch vivado < /dev/null
 ```
 
 Run the emulator:
