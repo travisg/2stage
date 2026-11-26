@@ -3,6 +3,7 @@ TESTBENCH := $(BUILD)/Vtestbench
 SIMULATOR := $(BUILD)/Vsim
 
 SRC := \
+	alu.v \
 	cpu.v \
 	memory.v \
 	regfile.v
@@ -37,6 +38,7 @@ CHECK_PROGS := isatest test
 EMU := ../emu/target/release/emu
 
 check: $(SIMULATOR)
+	@$(MAKE) -s -C ../emu
 	@for p in $(CHECK_PROGS); do \
 		$(MAKE) -s -C ../src $$p.hex $$p.bin; \
 		$(EMU) ../src/$$p.bin --dump-mem $(BUILD)/$$p.emu.mem > /dev/null; \
