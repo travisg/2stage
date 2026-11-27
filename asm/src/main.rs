@@ -43,6 +43,8 @@ fn main() {
 
     let mut cpp_cmd = Command::new("cpp");
     cpp_cmd.arg("-nostdinc");
+    // no line markers: the parser only skips them at the start of its input
+    cpp_cmd.arg("-P");
 
     if let Some(infile) = &args.infile {
         cpp_cmd.arg(infile);

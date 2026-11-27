@@ -243,6 +243,17 @@ far_target:
     ; 13. Macros
     ADD_MACRO(r1, r2, r3)
 
+    ; 13b. A run of defines long enough that cpp would emit a line marker after it
+#define D1 1
+#define D2 2
+#define D3 3
+#define D4 4
+#define D5 5
+#define D6 6
+#define D7 7
+#define D8 8
+#define D9 9
+
     ; 15. Register Encoding Validation
     ; Test GPRs (r0-r7) in dest position:
     addnw r0, r1, r2
