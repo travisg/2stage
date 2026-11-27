@@ -37,7 +37,8 @@ Key architectural facts:
 - [rtl/regfile.v](rtl/regfile.v): General purpose and special register files.
 - [rtl/memory.v](rtl/memory.v): RAM for the testbench and the FPGA tops; Quartus and Vivado each need their own byte-lane coding to infer block RAM, chosen by `ALTERA_RESERVED_QIS`.
 - [rtl/de2-115/top.v](rtl/de2-115/top.v): DE2-115 top: RAM below `0xF000`, UART at `0xF000`.
-- [rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv](rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv): Nexys A7 top: cpu at 50 MHz from an MMCM, 32K words of RAM, `sw[0]` slow-steps the cpu, bus on the 7 segment display.
+- [rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv](rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv): Nexys A7 top: cpu at 50 MHz from an MMCM, 32K words of RAM (aliased up to `0xEFFF`), `sw[0]` slow-steps the cpu, bus on the 7 segment display, UART transmit on the USB-UART at 115200 8N1.
+- [rtl/uart_tx.v](rtl/uart_tx.v): 8N1 transmitter with a 16-byte FIFO, used by the Nexys top; transmit only, there is no receiver yet.
 - [rtl/sim.v](rtl/sim.v) & [rtl/dpi_memory.v](rtl/dpi_memory.v): Simulation-specific Verilog wrappers.
 
 ### Rust Assembler
@@ -88,17 +89,22 @@ RTL simulation (requires Verilator; GTKWave for waveforms):
 make -C rtl        # build testbench + simulator
 make -C rtl alu-test  # verilate alu.v alone and check it against a C++ reference model
 make -C rtl check     # run src/isatest.asm and src/test.asm on emulator and RTL, compare RAM images
+make -C rtl nexsys-uart-test  # run src/uart.asm on the Nexys top, decode its UART pin, compare with the emulator
+rtl/build/nexsys/Vtop -s -n 4 # same with sw[0] slow-stepping (~35 s); a held store must not resend
 make -C rtl sim    # run Vsim with src/test.hex loaded
 make -C rtl vcd    # run testbench, dump rtl/build/trace.vcd
 make -C rtl wave   # open trace in gtkwave (needs X11)
 ```
 
-FPGA builds load `src/test.hex` into RAM at synthesis (`$readmemh`), so run `make -C src` first; a missing hex is only a warning and gives an empty RAM.
+FPGA builds load a program into RAM at synthesis (`$readmemh`), so run `make -C src` first; a missing hex is only a warning and gives an empty RAM. The DE2-115 always loads `src/test.hex`; the Nexys top loads `src/test.hex` unless `build.tcl` is given another program.
 
 ```bash
 cd rtl/de2-115 && quartus_sh --flow compile 2stage -c top
-cd rtl/nexsys-a7 && vivado nexsys-a7.xpr   # or -mode batch with a script; give batch vivado < /dev/null
+cd rtl/nexsys-a7 && vivado -mode batch -nojournal -nolog -source build.tcl -tclargs uart < /dev/null  # src/uart.hex; no arg = test
+cd rtl/nexsys-a7 && vivado -mode batch -nojournal -nolog -source program.tcl < /dev/null             # JTAG load of the last build
 ```
+
+The Nexys A7's UART is the second port of its FT2232: `screen /dev/serial/by-id/usb-Digilent_*-if01-port0 115200`.
 
 Run the emulator:
 

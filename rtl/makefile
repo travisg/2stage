@@ -50,6 +50,29 @@ check: $(SIMULATOR)
 		fi; \
 	done
 
+# Nexys A7 top running src/uart.asm: decode its UART pin and compare with
+# what the emulator prints
+NEXSYS_TOP := nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv
+NEXSYS_SIM := $(BUILD)/nexsys/Vtop
+NEXSYS_BYTES := 70
+
+$(NEXSYS_SIM): $(NEXSYS_TOP) uart_tx.v $(SRC) nexsys_uart_test.cpp
+	mkdir -p $(dir $@)
+	verilator -Wno-fatal --top-module top --Mdir $(dir $@) --exe nexsys_uart_test.cpp --cc -O3 \
+		-GMEMH_FILE='"../src/uart.hex"' $(NEXSYS_TOP) uart_tx.v $(SRC)
+	make -C $(dir $@) -f Vtop.mk
+
+nexsys-uart-test: $(NEXSYS_SIM)
+	@$(MAKE) -s -C ../emu
+	@$(MAKE) -s -C ../src uart.hex uart.bin
+	@$(EMU) ../src/uart.bin 2>/dev/null | head -c $(NEXSYS_BYTES) > $(BUILD)/uart.emu.txt
+	./$(NEXSYS_SIM) -n $(NEXSYS_BYTES) > $(BUILD)/uart.rtl.txt
+	@if cmp $(BUILD)/uart.emu.txt $(BUILD)/uart.rtl.txt; then \
+		echo "nexsys uart: RTL matches emulator"; \
+	else \
+		echo "nexsys uart: MISMATCH"; exit 1; \
+	fi
+
 sim: $(SIMULATOR) $(BUILD)/test.hex
 	./$(SIMULATOR) -im $(BUILD)/test.hex
 
@@ -60,7 +83,7 @@ $(BUILD)/test.hex: ../src/test.hex
 	mkdir -p $(dir $@)
 	ln -f $< $@
 
-.PHONY: vcd wave sim alu-test check
+.PHONY: vcd wave sim alu-test check nexsys-uart-test
 
 vcd: $(TESTBENCH)
 	cd $(BUILD); \

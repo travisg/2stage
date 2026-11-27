@@ -5,13 +5,21 @@
  *
  * The cpu runs at 50 MHz, from an MMCM on the 100 MHz board clock; through
  * block RAM its critical path is ~12 ns. It has 32K words of RAM loaded at
- * configuration from src/test.hex, and addresses 0x8000 and up alias it.
- * sw[0] steps the cpu at ~6 Hz instead. cpu_resetn (active low) resets it.
+ * configuration from MEMH_FILE (src/test.hex by default), and addresses
+ * 0x8000-0xefff alias it. sw[0] steps the cpu at ~6 Hz instead. cpu_resetn
+ * (active low) resets it.
+ *
+ * I/O, 0xf000-0xffff: a write to 0xf000 sends its low byte out the USB-UART
+ * at 115200 8N1; 0xf001 reads 1 while the transmit FIFO has room. Other I/O
+ * addresses read 0 and ignore writes.
  *
  * Display: digits 7-4 show the bus address, digits 3-0 the read data.
  * led[15:0] hold the last word stored. rgb1 shows re (blue) and we (green).
  */
-module top(
+module top #(
+    /* relative to the synthesis run dir, nexsys-a7.runs/synth_1 */
+    parameter MEMH_FILE = "../../../../src/test.hex"
+) (
     input clk_i,
     input rstn_i,
 
@@ -32,7 +40,9 @@ module top(
     output logic rgb1_red_o,
     output logic rgb2_blue_o,
     output logic rgb2_green_o,
-    output logic rgb2_red_o
+    output logic rgb2_red_o,
+
+    output uart_tx_o
 );
 
 /* 50 MHz: VCO 100 MHz * 10 = 1 GHz, / 20 */
@@ -121,23 +131,55 @@ cpu cpu0(
     .be(cpu_be)
 );
 
-/* MEMH_FILE is relative to the synthesis run dir, nexsys-a7.runs/synth_1.
- * 32K words is one RAMB36 per bit; 64K cascades pairs, which fails DRC
+/* bus decode: 0xf000 and up is I/O, everything else RAM */
+wire io_sel = cpu_addr[15:12] == 4'hf;
+
+/* 32K words is one RAMB36 per bit; 64K cascades pairs, which fails DRC
  * REQP-1962 (ADDR15 tie mismatch) in Vivado 2025.1. */
-memory #(.AWIDTH(15), .MEMH_FILE("../../../../src/test.hex"))
+wire [15:0] mem_rdata;
+memory #(.AWIDTH(15), .MEMH_FILE(MEMH_FILE))
 mem(
     .clk(cpu_clk),
     .rst(rst),
 
     .raddr(cpu_addr[14:0]),
-    .rdata(cpu_rdata),
+    .rdata(mem_rdata),
     .re(cpu_re),
 
     .waddr(cpu_addr[14:0]),
     .wdata(cpu_wdata),
-    .we(cpu_we),
+    .we(cpu_we && !io_sel),
     .be(cpu_be)
 );
+
+/* The UART runs on clk so its baud rate doesn't depend on sw[0]. cpu_ce high
+ * at a clk edge means cpu_clk has an edge there too, so it qualifies the
+ * store to one push per cpu bus cycle. */
+wire uart_ready;
+uart_tx #(.CLK_HZ(50_000_000), .BAUD(115_200))
+uart(
+    .clk(clk),
+    .rst(rst),
+
+    .wr(cpu_ce && cpu_we && cpu_addr == 16'hf000),
+    .wdata(cpu_wdata[7:0]),
+    .ready(uart_ready),
+
+    .tx(uart_tx_o)
+);
+
+/* I/O read data has the same one cycle latency as the RAM; like the RAM's
+ * rdata, the select holds while re is low */
+logic io_rd = 0;
+logic [15:0] io_rdata = '0;
+always_ff @(posedge cpu_clk) begin
+    if (cpu_re) begin
+        io_rd <= io_sel;
+        io_rdata <= (cpu_addr == 16'hf001) ? { 15'b0, uart_ready } : 16'h0;
+    end
+end
+
+assign cpu_rdata = io_rd ? io_rdata : mem_rdata;
 
 logic [15:0] last_store = '0;
 always_ff @(posedge cpu_clk) begin
