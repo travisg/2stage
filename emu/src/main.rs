@@ -68,8 +68,9 @@ fn main() -> anyhow::Result<()> {
     cpu.write_reg(decode::Reg::Pc, args.load_addr);
 
     // Run emulator loop
-    while cpu.step() {
-        // Run until instruction decoding fails, invalid opcode, or branch to self
+    while cpu.step() && !cpu.bus.stopped() {
+        // Run until instruction decoding fails, invalid opcode, branch to self, or
+        // the UART input ends (see bus.rs)
     }
 
     if let Some(path) = args.dump_mem {

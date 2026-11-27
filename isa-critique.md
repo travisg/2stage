@@ -330,6 +330,56 @@ atomically — one encoding in `10 1111`, still cheap.
 
 ---
 
+## Field notes: the monitor
+
+`src/monitor.asm` is the first program of any size: 218 instructions in 291 words, plus
+strings. What writing it cost, largest first.
+
+**Assembler (tooling, not ISA):**
+
+- **Forward `call`/`jmp` is always the long form.** Sizing is one pass and a forward
+  label is unresolved then, so `call` falls back to `jal r6, pc, #imm16`. 31 of the
+  monitor's 35 calls are forward and take two words, though every target is within
+  `jal #simm11` reach; the 4 backward ones are one word. That is 31 words, 11% of the
+  code. Proposal: relaxation (start short, lengthen what
+  doesn't fit, repeat until stable).
+- **No character literals.** `'d'` parses as a string, so the command table says
+  `.word 0x64 ; d` and the code says `mov r1, 0x3a ; ':'`.
+- **No string escapes, and `.word` takes one value.** CR LF, and the backspace-space-
+  backspace sequence, are runs of `.word` lines between `.ascii` pieces.
+- **No `.org` and no space reservation.** The line buffer and stack sit at `#define`d
+  addresses. A program can't be assembled for a load address either, so code loaded at
+  0x1000 must be position independent.
+- **`mov d, label` is absolute and silent.** It is the easy way to lose position
+  independence; `adr` is the PIC form.
+- `#define X 1 ; comment` pastes the comment into every use. It works only because
+  `;` ends the line, and it would break inside an expression.
+- No local labels, hence `getline_loop`, `gethex_space` and the like.
+
+**ISA:**
+
+- **Immediates of -8..7.** 25 of the 73 two-word instructions are an ALU op whose
+  only reason for the second word is a character constant or a small mask: `cmp r1, 13`
+  / `10` / `8` / `127` / `32`, `sub r3, 0x30`, `or r3, 0x20`, `and r1, r4, 15`,
+  `mov r1, 16`. A byte immediate for `cmp`/`mov` would be the biggest density win for
+  text handling, but there is no opcode room for it short of the mul/div slots. Noted
+  only; no proposal.
+- **`uxtb` is two words** (`and d, #0x00ff`). It comes up on every I/O byte.
+- **`ldr` sets no flags.** `getc` spends a `movs r1, r1` to test the receive valid bit,
+  which sits in bit 15 so the test is `movs` + `bpl`.
+
+**What worked well:**
+
+- push/pop lists make a whole frame one word each way: `push {r4, r5, lr}` /
+  `pop {r4, r5, pc}`.
+- `jal r6, r2, #1` into a table of `b handler` entries is a position-independent
+  dispatch table.
+- `jal r6, r0, #n` is a one-word absolute call to addresses 0-7, which is where the
+  monitor puts its vectors (putc, getc, ...).
+- `ror r4, r4, #12` brings the next nibble down in one word for hex output.
+
+---
+
 ## Minor / Cosmetic
 
 - The `11xxx` opcode space is now the memory quadrant, with `11110`/`11111` held

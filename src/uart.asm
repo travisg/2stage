@@ -1,7 +1,6 @@
-// output a character to the UART
-// the uart is mapped at 0xf000
-// a character can be sent by writing to 0xf000
-// the fifo status can be read from 0xf001
+// print "hello" forever on the UART
+// the uart is mapped at 0xf000: a write there sends a character
+// 0xf001 reads status, bit 0 = room to send, bit 1 = a received byte waits
 
 start:
     mov     sp, 0x8000
@@ -27,7 +26,7 @@ outchar:
     mov     r4, 0xf000
 wait_fifo:
     ldr     r5, r4, 1
-    and     r5, 0xff
+    and     r5, 1
     beq     wait_fifo
 
     str     r1, r4

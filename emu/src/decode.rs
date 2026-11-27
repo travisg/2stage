@@ -320,7 +320,7 @@ pub fn decode(word: u16, bus: &Bus, pc: u16) -> Instruction {
     let mut length = 1;
     let mut imm16 = || {
         length = 2;
-        BMode::Imm(bus.read(pc.wrapping_add(1)))
+        BMode::Imm(bus.peek(pc.wrapping_add(1)))
     };
 
     let b = if b_bits & 0x10 == 0 {

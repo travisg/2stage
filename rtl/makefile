@@ -50,27 +50,40 @@ check: $(SIMULATOR)
 		fi; \
 	done
 
-# Nexys A7 top running src/uart.asm: decode its UART pin and compare with
-# what the emulator prints
+# The Nexys A7 top in Verilator with its UART attached (nexsys_uart_test.cpp);
+# build/nexsys-<prog>/Vtop has src/<prog>.hex in RAM.
 NEXSYS_TOP := nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv
-NEXSYS_SIM := $(BUILD)/nexsys/Vtop
+NEXSYS_DEPS := $(NEXSYS_TOP) uart_tx.v uart_rx.v $(SRC) nexsys_uart_test.cpp
 NEXSYS_BYTES := 70
 
-$(NEXSYS_SIM): $(NEXSYS_TOP) uart_tx.v $(SRC) nexsys_uart_test.cpp
+$(BUILD)/nexsys-%/Vtop: $(NEXSYS_DEPS)
 	mkdir -p $(dir $@)
 	verilator -Wno-fatal --top-module top --Mdir $(dir $@) --exe nexsys_uart_test.cpp --cc -O3 \
-		-GMEMH_FILE='"../src/uart.hex"' $(NEXSYS_TOP) uart_tx.v $(SRC)
+		-GMEMH_FILE='"../src/$*.hex"' $(NEXSYS_TOP) uart_tx.v uart_rx.v $(SRC)
 	make -C $(dir $@) -f Vtop.mk
 
-nexsys-uart-test: $(NEXSYS_SIM)
+# src/uart.asm: decode the UART pin, compare with what the emulator prints
+nexsys-uart-test: $(BUILD)/nexsys-uart/Vtop
 	@$(MAKE) -s -C ../emu
 	@$(MAKE) -s -C ../src uart.hex uart.bin
 	@$(EMU) ../src/uart.bin 2>/dev/null | head -c $(NEXSYS_BYTES) > $(BUILD)/uart.emu.txt
-	./$(NEXSYS_SIM) -n $(NEXSYS_BYTES) > $(BUILD)/uart.rtl.txt
+	./$(BUILD)/nexsys-uart/Vtop -n $(NEXSYS_BYTES) > $(BUILD)/uart.rtl.txt
 	@if cmp $(BUILD)/uart.emu.txt $(BUILD)/uart.rtl.txt; then \
 		echo "nexsys uart: RTL matches emulator"; \
 	else \
 		echo "nexsys uart: MISMATCH"; exit 1; \
+	fi
+
+# src/monitor.asm: type monitor_session.txt at it on both, compare the transcripts
+nexsys-monitor-test: $(BUILD)/nexsys-monitor/Vtop
+	@$(MAKE) -s -C ../emu
+	@$(MAKE) -s -C ../src monitor.hex monitor.bin
+	@$(EMU) ../src/monitor.bin < monitor_session.txt > $(BUILD)/monitor.emu.txt
+	./$(BUILD)/nexsys-monitor/Vtop -i monitor_session.txt > $(BUILD)/monitor.rtl.txt
+	@if cmp $(BUILD)/monitor.emu.txt $(BUILD)/monitor.rtl.txt; then \
+		echo "nexsys monitor: RTL matches emulator"; \
+	else \
+		echo "nexsys monitor: MISMATCH"; exit 1; \
 	fi
 
 sim: $(SIMULATOR) $(BUILD)/test.hex
@@ -83,7 +96,7 @@ $(BUILD)/test.hex: ../src/test.hex
 	mkdir -p $(dir $@)
 	ln -f $< $@
 
-.PHONY: vcd wave sim alu-test check nexsys-uart-test
+.PHONY: vcd wave sim alu-test check nexsys-uart-test nexsys-monitor-test
 
 vcd: $(TESTBENCH)
 	cd $(BUILD); \

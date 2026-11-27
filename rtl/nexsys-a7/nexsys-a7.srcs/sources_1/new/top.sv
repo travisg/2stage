@@ -9,9 +9,12 @@
  * 0x8000-0xefff alias it. sw[0] steps the cpu at ~6 Hz instead. cpu_resetn
  * (active low) resets it.
  *
- * I/O, 0xf000-0xffff: a write to 0xf000 sends its low byte out the USB-UART
- * at 115200 8N1; 0xf001 reads 1 while the transmit FIFO has room. Other I/O
- * addresses read 0 and ignore writes.
+ * I/O, 0xf000-0xffff, is the USB-UART at 115200 8N1:
+ *   0xf000 write: send the low byte
+ *   0xf000 read:  bit 15 = a received byte was waiting, 7:0 = that byte; the
+ *                 read removes it
+ *   0xf001 read:  bit 0 = the transmit FIFO has room, bit 1 = a byte waits
+ * Other I/O addresses read 0 and ignore writes.
  *
  * Display: digits 7-4 show the bus address, digits 3-0 the read data.
  * led[15:0] hold the last word stored. rgb1 shows re (blue) and we (green).
@@ -42,7 +45,8 @@ module top #(
     output logic rgb2_green_o,
     output logic rgb2_red_o,
 
-    output uart_tx_o
+    output uart_tx_o,
+    input uart_rx_i
 );
 
 /* 50 MHz: VCO 100 MHz * 10 = 1 GHz, / 20 */
@@ -157,7 +161,7 @@ mem(
  * store to one push per cpu bus cycle. */
 wire uart_ready;
 uart_tx #(.CLK_HZ(50_000_000), .BAUD(115_200))
-uart(
+uart_tx0(
     .clk(clk),
     .rst(rst),
 
@@ -168,6 +172,37 @@ uart(
     .tx(uart_tx_o)
 );
 
+/* re is also high during a store (the fetcher keeps it up), so a read
+ * needs !we. */
+wire io_read = cpu_re && !cpu_we;
+
+/* The cpu takes the head byte when its read of 0xf000 captures valid. rx_take
+ * toggles on that same cpu_clk edge and the clk side pops when it sees the
+ * toggle, so the pop follows exactly what the cpu captured, whichever way
+ * the two clocks' edges are ordered. The pop lands a clk or two later; a
+ * load takes three cpu cycles, so the next read sees the new head. */
+wire [7:0] rx_data;
+wire rx_valid;
+logic rx_take = 0;
+logic rx_seen = 0;
+always_ff @(posedge cpu_clk)
+    if (io_read && cpu_addr == 16'hf000 && rx_valid)
+        rx_take <= !rx_take;
+always_ff @(posedge clk)
+    rx_seen <= rx_take;
+
+uart_rx #(.CLK_HZ(50_000_000), .BAUD(115_200))
+uart_rx0(
+    .clk(clk),
+    .rst(rst),
+
+    .rx(uart_rx_i),
+
+    .rd(rx_take != rx_seen),
+    .rdata(rx_data),
+    .valid(rx_valid)
+);
+
 /* I/O read data has the same one cycle latency as the RAM; like the RAM's
  * rdata, the select holds while re is low */
 logic io_rd = 0;
@@ -175,7 +210,11 @@ logic [15:0] io_rdata = '0;
 always_ff @(posedge cpu_clk) begin
     if (cpu_re) begin
         io_rd <= io_sel;
-        io_rdata <= (cpu_addr == 16'hf001) ? { 15'b0, uart_ready } : 16'h0;
+        case (cpu_addr)
+        16'hf000: io_rdata <= { rx_valid, 7'b0, rx_valid ? rx_data : 8'h0 };
+        16'hf001: io_rdata <= { 14'b0, rx_valid, uart_ready };
+        default:  io_rdata <= 16'h0;
+        endcase
     end
 end
 

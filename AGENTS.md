@@ -21,7 +21,7 @@ Key architectural facts:
 - **Register File**: 8 general-purpose registers (`r0` through `r7`). `r0` is hardwired to zero (writes are discarded), `r6` is the link register by convention (`jal #simm11` writes it), `r7` is the stack pointer (used by push/pop).
 - **Special Registers**: `pc` (program counter, special reg 0) and `cr` (condition/control register, special reg 3), reachable only through the `110is` b-mode escape. Slots 1, 2, 4-7 are free.
 - **Flags**: NZCV (Negative, Zero, Carry, Overflow) condition flags in `cr[15:12]`; the low bits of `cr` are reserved for control state.
-- **I/O**: UART mapped at word address `0xF000` (data) / `0xF001` (status).
+- **I/O**: UART at word address `0xF000`: a write sends bits 7:0; a read returns bit 15 = a received byte was waiting and bits 7:0 = that byte, and removes it. `0xF001` reads status: bit 0 = room to send, bit 1 = a received byte waits. The emulator and the Nexys top implement this; the DE2-115 top wires Altera's RS232 IP differently.
 
 ## 2. Authoritative Documents
 
@@ -37,8 +37,8 @@ Key architectural facts:
 - [rtl/regfile.v](rtl/regfile.v): General purpose and special register files.
 - [rtl/memory.v](rtl/memory.v): RAM for the testbench and the FPGA tops; Quartus and Vivado each need their own byte-lane coding to infer block RAM, chosen by `ALTERA_RESERVED_QIS`.
 - [rtl/de2-115/top.v](rtl/de2-115/top.v): DE2-115 top: RAM below `0xF000`, UART at `0xF000`.
-- [rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv](rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv): Nexys A7 top: cpu at 50 MHz from an MMCM, 32K words of RAM (aliased up to `0xEFFF`), `sw[0]` slow-steps the cpu, bus on the 7 segment display, UART transmit on the USB-UART at 115200 8N1.
-- [rtl/uart_tx.v](rtl/uart_tx.v): 8N1 transmitter with a 16-byte FIFO, used by the Nexys top; transmit only, there is no receiver yet.
+- [rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv](rtl/nexsys-a7/nexsys-a7.srcs/sources_1/new/top.sv): Nexys A7 top: cpu at 50 MHz from an MMCM, 32K words of RAM (aliased up to `0xEFFF`), `sw[0]` slow-steps the cpu, bus on the 7 segment display, the UART on the USB-UART at 115200 8N1.
+- [rtl/uart_tx.v](rtl/uart_tx.v) & [rtl/uart_rx.v](rtl/uart_rx.v): 8N1 transmitter and receiver, each with a 16-byte FIFO, used by the Nexys top.
 - [rtl/sim.v](rtl/sim.v) & [rtl/dpi_memory.v](rtl/dpi_memory.v): Simulation-specific Verilog wrappers.
 
 ### Rust Assembler
@@ -51,14 +51,15 @@ Key architectural facts:
 - [emu/src/main.rs](emu/src/main.rs): Entrypoint for loading `.bin` files and running the emulator.
 - [emu/src/cpu.rs](emu/src/cpu.rs): CPU execution engine modeling the 2-stage pipeline behavior.
 - [emu/src/decode.rs](emu/src/decode.rs): 16-bit ISA instruction parsing.
-- [emu/src/bus.rs](emu/src/bus.rs): Memory map and I/O bus simulator (e.g. UART).
+- [emu/src/bus.rs](emu/src/bus.rs): Memory map and I/O bus simulator. UART output goes to stdout; input comes from stdin, starting at the program's first read of `0xF000` (a terminal goes raw then and Ctrl-] quits); piped input ends the run once a data read finds it used up.
 
 ### Assembly Code Sources
 - [src/test.asm](src/test.asm): Main unit test suite assembly program.
 - [src/test-asm.asm](src/test-asm.asm): Assembler gold-vector test program (see `make test`).
 - [src/isatest.asm](src/isatest.asm): Differential emulator-vs-RTL test; stores every instruction class's results from word 0x800 (see `make -C rtl check`).
 - [src/clearmem.asm](src/clearmem.asm): Memory-clearing utility program.
-- [src/uart.asm](src/uart.asm): UART serial driver routines.
+- [src/uart.asm](src/uart.asm): Prints "hello" forever on the UART.
+- [src/monitor.asm](src/monitor.asm): Serial monitor (dump, modify, go, help) with a command table and one-word vectors for putc/getc/puts; its header has the memory layout and calling convention.
 
 ### Hardwiring / FPGA programmer
 - [arduino/TwoStage_ESP/TwoStage_ESP.ino](arduino/TwoStage_ESP/TwoStage_ESP.ino): ESP32/ESP8266 interface sketch used for loading binary code and interacting with the FPGA board.
@@ -89,8 +90,9 @@ RTL simulation (requires Verilator; GTKWave for waveforms):
 make -C rtl        # build testbench + simulator
 make -C rtl alu-test  # verilate alu.v alone and check it against a C++ reference model
 make -C rtl check     # run src/isatest.asm and src/test.asm on emulator and RTL, compare RAM images
-make -C rtl nexsys-uart-test  # run src/uart.asm on the Nexys top, decode its UART pin, compare with the emulator
-rtl/build/nexsys/Vtop -s -n 4 # same with sw[0] slow-stepping (~35 s); a held store must not resend
+make -C rtl nexsys-uart-test     # run src/uart.asm on the Nexys top, decode its UART pin, compare with the emulator
+make -C rtl nexsys-monitor-test  # type rtl/monitor_session.txt at src/monitor.asm on emulator and Nexys top, compare transcripts
+rtl/build/nexsys-uart/Vtop -s -n 4  # uart.asm with sw[0] slow-stepping (~35 s); a held store must not resend
 make -C rtl sim    # run Vsim with src/test.hex loaded
 make -C rtl vcd    # run testbench, dump rtl/build/trace.vcd
 make -C rtl wave   # open trace in gtkwave (needs X11)
@@ -100,7 +102,7 @@ FPGA builds load a program into RAM at synthesis (`$readmemh`), so run `make -C 
 
 ```bash
 cd rtl/de2-115 && quartus_sh --flow compile 2stage -c top
-cd rtl/nexsys-a7 && vivado -mode batch -nojournal -nolog -source build.tcl -tclargs uart < /dev/null  # src/uart.hex; no arg = test
+cd rtl/nexsys-a7 && vivado -mode batch -nojournal -nolog -source build.tcl -tclargs monitor < /dev/null  # src/monitor.hex; no arg = test
 cd rtl/nexsys-a7 && vivado -mode batch -nojournal -nolog -source program.tcl < /dev/null             # JTAG load of the last build
 ```
 

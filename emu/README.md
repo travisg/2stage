@@ -2,7 +2,13 @@
 
 This is a fast, command-line cycle-accurate emulator for the 2stage 16-bit CPU architecture written in Rust.
 
-It emulates the core execution pipeline including memory accesses, the 8 general purpose registers, special registers (`pc`, `lr`, `sp`, `cr`), NZCV status flags, and the I/O bus including a simple UART peripheral mapping at `0xF000` (Output) and `0xF001` (Status).
+It emulates the core execution pipeline including memory accesses, the 8 general purpose registers, special registers (`pc`, `lr`, `sp`, `cr`), NZCV status flags, and the I/O bus including a simple UART at `0xF000` (data) and `0xF001` (status).
+
+UART output goes to stdout. Input comes from stdin, starting at the program's first read of the data register; until then status bit 1 reads 0. A terminal is switched to raw mode then (no echo, no line buffering; it is restored on exit) and Ctrl-] quits. A data read with nothing waiting blocks up to 1 ms, so a program spinning on input doesn't spin the host. Piped input ends the run once the program reads the data register after the input is used up, so a scripted session terminates:
+```bash
+./target/release/emu ../src/monitor.bin                          # interactive
+printf 'd 0 8\n' | ./target/release/emu ../src/monitor.bin       # scripted
+```
 
 ## Requirements
 - Rust (Cargo)

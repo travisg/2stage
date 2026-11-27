@@ -21,6 +21,12 @@ Known gaps relative to the emulator:
 - There is no halt: a branch to self spins, so `Vsim` runs to its cycle limit.
 - pop takes two bus cycles per register (address, then data); push takes one.
 
+## Bus
+
+`re` is high on every cycle the fetcher runs, including store cycles, so a store
+puts `re` and `we` up together. A device with a read side effect (the Nexys top's
+receive FIFO, popped by a read of `0xF000`) must qualify its read with `!we`.
+
 ## ALU and flags
 
 `rtl/alu.v` follows the ARM-style flag semantics in `isa.txt` (sub/sbc carry means
