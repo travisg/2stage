@@ -16,13 +16,13 @@ all: $(OUT)
 clean:
 	rm -f -- $(OUT)
 
-%.hex: %.asm
+%.hex: %.asm $(ASM)
 	$(ASM) -x $@ $<
 
-%.hex2: %.asm
+%.hex2: %.asm $(ASM)
 	$(ASM) -X $@ $<
 
-%.bin: %.asm
+%.bin: %.asm $(ASM)
 	$(ASM) -o $@ $<
 
 test:
