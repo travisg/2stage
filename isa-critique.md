@@ -332,17 +332,11 @@ atomically — one encoding in `10 1111`, still cheap.
 
 ## Field notes: the monitor
 
-`src/monitor.asm` is the first program of any size: 218 instructions in 291 words, plus
+`src/monitor.asm` is the first program of any size: 218 instructions in 260 words, plus
 strings. What writing it cost, largest first.
 
 **Assembler (tooling, not ISA):**
 
-- **Forward `call`/`jmp` is always the long form.** Sizing is one pass and a forward
-  label is unresolved then, so `call` falls back to `jal r6, pc, #imm16`. 31 of the
-  monitor's 35 calls are forward and take two words, though every target is within
-  `jal #simm11` reach; the 4 backward ones are one word. That is 31 words, 11% of the
-  code. Proposal: relaxation (start short, lengthen what
-  doesn't fit, repeat until stable).
 - **No character literals.** `'d'` parses as a string, so the command table says
   `.word 0x64 ; d` and the code says `mov r1, 0x3a ; ':'`.
 - **No string escapes, and `.word` takes one value.** CR LF, and the backspace-space-
@@ -358,7 +352,7 @@ strings. What writing it cost, largest first.
 
 **ISA:**
 
-- **Immediates of -8..7.** 25 of the 73 two-word instructions are an ALU op whose
+- **Immediates of -8..7.** 25 of the 42 two-word instructions are an ALU op whose
   only reason for the second word is a character constant or a small mask: `cmp r1, 13`
   / `10` / `8` / `127` / `32`, `sub r3, 0x30`, `or r3, 0x20`, `and r1, r4, 15`,
   `mov r1, 16`. A byte immediate for `cmp`/`mov` would be the biggest density win for
@@ -370,6 +364,8 @@ strings. What writing it cost, largest first.
 
 **What worked well:**
 
+- `jal #simm11` reaches +-1024 words, more than the whole monitor, so with the
+  assembler's relaxation every call is one word, forward ones included.
 - push/pop lists make a whole frame one word each way: `push {r4, r5, lr}` /
   `pop {r4, r5, pc}`.
 - `jal r6, r2, #1` into a table of `b handler` entries is a position-independent

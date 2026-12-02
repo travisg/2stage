@@ -223,7 +223,7 @@ forward_jal:
     adr r1, start
     adr r1, label_data
 
-    ; 11b. Control flow pseudo instructions: resolved targets go short, forward ones long
+    ; 11b. Control flow pseudo instructions: short when the target is in reach, forward ones included
     jmp r1
     jmp start
     jmp far_target

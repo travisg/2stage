@@ -1,7 +1,7 @@
 use crate::isa::{
     AType, Arg, Expr, IFormat, IFormatFlag, IType, Instruction, OP_JAL, OP_JAL_SHORT, Reg, Stmt,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 
@@ -67,6 +67,8 @@ struct Encoding {
     length: u16,
     fixup_type: FixupType,
     fixup_expr: Option<Expr>,
+    // a short form that has a long form to fall back to
+    relaxable: bool,
 }
 
 impl Encoding {
@@ -77,6 +79,7 @@ impl Encoding {
             length: 1,
             fixup_type: FixupType::None,
             fixup_expr: None,
+            relaxable: false,
         }
     }
 
@@ -87,6 +90,7 @@ impl Encoding {
             length: 2,
             fixup_type: FixupType::None,
             fixup_expr: None,
+            relaxable: false,
         }
     }
 
@@ -97,7 +101,13 @@ impl Encoding {
             length,
             fixup_type,
             fixup_expr: Some(expr.clone()),
+            relaxable: false,
         }
+    }
+
+    fn relaxable(mut self) -> Self {
+        self.relaxable = true;
+        self
     }
 }
 
@@ -106,11 +116,27 @@ fn fits_signed(val: i32, bits: u32) -> bool {
     (-lim..lim).contains(&val)
 }
 
+// Whether a pc-relative offset fits the field of a one word form.
+fn short_fits(fixup_type: FixupType, offset: i32) -> bool {
+    match fixup_type {
+        FixupType::PcRel7 => (0..=127).contains(&offset),
+        FixupType::Branch10 => fits_signed(offset, 10),
+        FixupType::Jal11 => fits_signed(offset, 11),
+        _ => true,
+    }
+}
+
 pub struct Codegen {
     pub cur_addr: u16,
     pub output: Vec<OutputData>,
     pub symbols: HashMap<String, Symbol>,
     pub verbose: bool,
+    // Relaxation: statements (by index) that must take the long form, the statement
+    // being encoded, and each short form that could still lengthen as
+    // (output index, statement index).
+    long_stmts: HashSet<usize>,
+    cur_stmt: usize,
+    relaxable: Vec<(usize, usize)>,
 }
 
 impl Codegen {
@@ -120,6 +146,9 @@ impl Codegen {
             output: Vec::new(),
             symbols: HashMap::new(),
             verbose,
+            long_stmts: HashSet::new(),
+            cur_stmt: 0,
+            relaxable: Vec::new(),
         }
     }
 
@@ -218,16 +247,55 @@ impl Codegen {
         }
     }
 
-    pub fn pass1(&mut self, stmts: Vec<(Stmt, crate::parser::Span)>) -> Result<(), String> {
-        let opcode_table = crate::isa::get_opcode_table();
+    // Lay out the program, then resolve fixups. Jumps, calls and pc-relative loads and
+    // stores with a symbolic target start in their one word form when the target is
+    // not yet known. After a layout pass, any that can't reach their target are marked
+    // long and the layout is redone. Forms only ever lengthen, so this stops.
+    pub fn assemble(&mut self, stmts: &[(Stmt, crate::parser::Span)]) -> Result<(), String> {
+        loop {
+            self.pass1(stmts)?;
+            let mut grew = false;
+            for &(out_idx, stmt_idx) in &self.relaxable {
+                if let OutputData::Instruction {
+                    addr,
+                    fixup_type,
+                    fixup_expr: Some(expr),
+                    ..
+                } = &self.output[out_idx]
+                {
+                    // an undefined symbol is reported by handle_fixups
+                    if let Ok(target) = Self::eval_expr_with_symbols(&self.symbols, expr) {
+                        if !short_fits(*fixup_type, target - (*addr as i32 + 1)) {
+                            grew |= self.long_stmts.insert(stmt_idx);
+                        }
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+            if self.verbose {
+                println!("relaxing: {} statements take the long form", self.long_stmts.len());
+            }
+        }
+        self.handle_fixups()
+    }
 
-        for (stmt, _span) in stmts {
+    fn pass1(&mut self, stmts: &[(Stmt, crate::parser::Span)]) -> Result<(), String> {
+        let opcode_table = crate::isa::get_opcode_table();
+        self.cur_addr = 0;
+        self.output.clear();
+        self.symbols.clear();
+        self.relaxable.clear();
+
+        for (i, (stmt, _span)) in stmts.iter().enumerate() {
+            self.cur_stmt = i;
             match stmt {
                 Stmt::Label(name) => {
                     if self.verbose {
                         println!("add label {}, address {:#x}", name, self.cur_addr);
                     }
-                    if let Some(sym) = self.symbols.get_mut(&name) {
+                    if let Some(sym) = self.symbols.get_mut(name) {
                         if sym.resolved {
                             return Err(format!("Symbol {} already defined", name));
                         }
@@ -237,7 +305,7 @@ impl Codegen {
                         self.symbols.insert(
                             name.clone(),
                             Symbol {
-                                name,
+                                name: name.clone(),
                                 addr: self.cur_addr,
                                 resolved: true,
                             },
@@ -245,13 +313,13 @@ impl Codegen {
                     }
                 }
                 Stmt::Directive(name, args) => {
-                    self.add_directive(&name, args)?;
+                    self.add_directive(name, args.clone())?;
                 }
                 Stmt::Instruction(ins) => {
                     let format = opcode_table
                         .get(ins.name.as_str())
                         .ok_or_else(|| format!("Unknown instruction {}", ins.name))?;
-                    self.add_instruction(&ins, format)?;
+                    self.add_instruction(ins, format)?;
                 }
             }
         }
@@ -432,15 +500,15 @@ impl Codegen {
                     if (0..=127).contains(&val) {
                         return Ok(Encoding::word(op | val as u16));
                     }
-                } else if base_is_pc {
-                    // A target already known to be out of range (a backward reference)
-                    // takes the imm16 form; a forward reference must fit in 7 bits.
+                } else if base_is_pc && !self.long_stmts.contains(&self.cur_stmt) {
+                    // A known target takes the form that reaches it; a forward one
+                    // starts short and is left to relaxation.
                     let in_range = match self.eval_expr(e) {
                         Ok(target) => (0..=127).contains(&(target - (self.cur_addr as i32 + 1))),
                         Err(_) => true,
                     };
                     if in_range {
-                        return Ok(Encoding::fixup(op, 1, FixupType::PcRel7, e));
+                        return Ok(Encoding::fixup(op, 1, FixupType::PcRel7, e).relaxable());
                     }
                 }
             }
@@ -661,9 +729,9 @@ impl Codegen {
         Ok((d, a, b_arg))
     }
 
-    // jmp/b and call: the one word pc-relative form when the target is a constant or an
-    // already resolved symbol that fits, otherwise jal through pc with an imm16 offset.
-    // A register target is a jal through that register.
+    // jmp/b and call: the one word pc-relative form when the target fits or is not yet
+    // known (relaxation lengthens it if it then doesn't reach), otherwise jal through pc
+    // with an imm16 offset. A register target is a jal through that register.
     fn encode_jump(&self, ins: &Instruction, op: &IFormat) -> Result<Encoding, String> {
         if ins.args.len() != 1 {
             return Err(format!("{} takes one operand", ins.name));
@@ -679,12 +747,13 @@ impl Codegen {
         match target {
             Arg::Reg(r) => self.encode_alu(OP_JAL, &link, r, &Arg::Expr(Expr::Num(0))),
             Arg::Expr(e) if Self::expr_has_symbol(e) => {
-                let short = match self.eval_expr(e) {
-                    Ok(t) => fits_signed(t - (self.cur_addr as i32 + 1), bits),
-                    Err(_) => false,
-                };
+                let short = !self.long_stmts.contains(&self.cur_stmt)
+                    && match self.eval_expr(e) {
+                        Ok(t) => fits_signed(t - (self.cur_addr as i32 + 1), bits),
+                        Err(_) => true,
+                    };
                 if short {
-                    Ok(Encoding::fixup(op.opcode, 1, fixup, e))
+                    Ok(Encoding::fixup(op.opcode, 1, fixup, e).relaxable())
                 } else {
                     long(target)
                 }
@@ -794,6 +863,9 @@ impl Codegen {
             IType::CrMask => self.encode_cr_mask(ins, op)?,
         };
 
+        if enc.relaxable {
+            self.relaxable.push((self.output.len(), self.cur_stmt));
+        }
         self.output.push(OutputData::Instruction {
             addr: self.cur_addr,
             length: enc.length,
@@ -808,7 +880,7 @@ impl Codegen {
         Ok(())
     }
 
-    pub fn handle_fixups(&mut self) -> Result<(), String> {
+    fn handle_fixups(&mut self) -> Result<(), String> {
         for out in self.output.iter_mut() {
             match out {
                 OutputData::Instruction {
@@ -984,5 +1056,110 @@ impl Codegen {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chumsky::Parser;
+
+    fn assemble(src: &str) -> Codegen {
+        let stmts = crate::parser::parser()
+            .parse(src)
+            .into_output()
+            .expect("parse failed");
+        let mut code = Codegen::new(false);
+        code.assemble(&stmts).expect("assembly failed");
+        code
+    }
+
+    fn pad(n: usize) -> String {
+        ".word 0\n".repeat(n)
+    }
+
+    fn sym(code: &Codegen, name: &str) -> u16 {
+        code.symbols[name].addr
+    }
+
+    // (length, op, op2) of the instruction at addr
+    fn ins_at(code: &Codegen, at: u16) -> (u16, u16, u16) {
+        for out in &code.output {
+            if let OutputData::Instruction { addr, length, op, op2, .. } = out {
+                if *addr == at {
+                    return (*length, *op, *op2);
+                }
+            }
+        }
+        panic!("no instruction at {:#x}", at);
+    }
+
+    #[test]
+    fn forward_call_in_reach_is_one_word() {
+        let code = assemble(&format!("call f\n{}f:\nret\n", pad(1000)));
+        assert_eq!(ins_at(&code, 0), (1, OP_JAL_SHORT | 1000, 0));
+        assert_eq!(sym(&code, "f"), 1001);
+    }
+
+    #[test]
+    fn forward_call_out_of_reach_is_long() {
+        let code = assemble(&format!("call f\n{}f:\nret\n", pad(1024)));
+        let (len, _, op2) = ins_at(&code, 0);
+        assert_eq!(len, 2);
+        assert_eq!(sym(&code, "f"), 1026);
+        assert_eq!(op2, 1026 - 2);
+    }
+
+    #[test]
+    fn forward_jmp_lengthens_past_branch_reach() {
+        let code = assemble(&format!("jmp f\n{}f:\nret\n", pad(512)));
+        assert_eq!(ins_at(&code, 0).0, 2);
+        let code = assemble(&format!("jmp f\n{}f:\nret\n", pad(511)));
+        assert_eq!(ins_at(&code, 0).0, 1);
+    }
+
+    #[test]
+    fn forward_pc_load_lengthens_past_imm7() {
+        let code = assemble(&format!("ldr r1, pc, lit\n{}lit:\n.word 0\n", pad(127)));
+        assert_eq!(ins_at(&code, 0).0, 1);
+        let code = assemble(&format!("ldr r1, pc, lit\n{}lit:\n.word 0\n", pad(128)));
+        let (len, _, op2) = ins_at(&code, 0);
+        assert_eq!(len, 2);
+        assert_eq!(op2, sym(&code, "lit") - 2);
+    }
+
+    // The call lengthens on the first pass, which pushes the jmp over it one word out
+    // of reach on the second.
+    #[test]
+    fn lengthening_cascades() {
+        let code = assemble(&format!(
+            "jmp near\ncall far\n{}near:\n{}far:\nret\n",
+            pad(510),
+            pad(1100)
+        ));
+        assert_eq!(ins_at(&code, 0).0, 2);
+        assert_eq!(ins_at(&code, 2).0, 2);
+        assert_eq!(sym(&code, "near"), 514);
+        assert_eq!(ins_at(&code, 0).2, 514 - 2);
+    }
+
+    #[test]
+    fn backward_targets_take_the_form_that_reaches() {
+        let code = assemble(&format!("top:\n{}jmp top\ncall top\n", pad(511)));
+        assert_eq!(ins_at(&code, 511).0, 1);
+        assert_eq!(ins_at(&code, 512).0, 1);
+        let code = assemble(&format!("top:\n{}jmp top\n", pad(512)));
+        assert_eq!(ins_at(&code, 512).0, 2);
+    }
+
+    #[test]
+    fn conditional_branch_out_of_reach_is_an_error() {
+        let src = format!("beq f\n{}f:\n", pad(512));
+        let stmts = crate::parser::parser()
+            .parse(&src)
+            .into_output()
+            .unwrap();
+        let mut code = Codegen::new(false);
+        assert!(code.assemble(&stmts).is_err());
     }
 }

@@ -77,11 +77,12 @@ make clean
 
 Component builds: `make -C asm`, `make -C src`, `make -C rtl`, `make -C emu` (asm/emu are `cargo build --release` underneath).
 
-Rust unit tests (decoder and CPU-execution tests live in `emu/src/decode.rs` and `emu/src/cpu.rs`):
+Rust unit tests (decoder and CPU-execution tests live in `emu/src/decode.rs` and `emu/src/cpu.rs`; assembler layout tests, such as jump and call relaxation, in `asm/src/codegen.rs`):
 
 ```bash
 cd emu && cargo test
-cargo test decode::tests::some_test_name   # single test
+cd emu && cargo test decode::tests::some_test_name   # single test
+cd asm && cargo test
 ```
 
 RTL simulation (requires Verilator; GTKWave for waveforms):
@@ -118,7 +119,7 @@ emu/target/release/emu --dump-mem ram.bin <file.bin>   # write final RAM (0xF000
 
 ## 5. Assembler Pipeline
 
-`asm` pipes input through the standard `cpp` preprocessor (so `.asm` files may use `#define`/`#include`), parses with Chumsky ([asm/src/parser.rs](asm/src/parser.rs)), and does label/fixup resolution in [asm/src/codegen.rs](asm/src/codegen.rs). Instruction encodings live in [asm/src/isa.rs](asm/src/isa.rs); the emulator's decoder is [emu/src/decode.rs](emu/src/decode.rs) — a change to one usually requires a matching change in the other, plus [rtl/cpu.v](rtl/cpu.v)/[rtl/alu.v](rtl/alu.v), and re-running `make test` (and `make update-gold` if the new encoding is intentional).
+`asm` pipes input through the standard `cpp` preprocessor (so `.asm` files may use `#define`/`#include`), parses with Chumsky ([asm/src/parser.rs](asm/src/parser.rs)), and does layout and label/fixup resolution in [asm/src/codegen.rs](asm/src/codegen.rs). Layout repeats until stable: `call`, `jmp` and pc-relative `ldr`/`str` to a label start one word and lengthen only if they can't reach, while `b`, `b<cond>` and `jal label` are always one word and out of reach is an error. Instruction encodings live in [asm/src/isa.rs](asm/src/isa.rs); the emulator's decoder is [emu/src/decode.rs](emu/src/decode.rs) — a change to one usually requires a matching change in the other, plus [rtl/cpu.v](rtl/cpu.v)/[rtl/alu.v](rtl/alu.v), and re-running `make test` (and `make update-gold` if the new encoding is intentional).
 
 Memory operands take either the isa.txt bracket form or plain comma operands: `ldr r1, [r2 + 4]` is `ldr r1, r2, 4`, and `[a - expr]`, `[a]` and `[expr]` also work. Brackets are rejected on non-memory instructions.
 

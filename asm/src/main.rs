@@ -72,13 +72,8 @@ fn main() {
         if verbose {
             println!("processing fixups");
         }
-        if let Err(e) = code.pass1(stmts.clone()) {
-            eprintln!("Assembly Error (Pass 1): {}", e);
-            std::process::exit(1);
-        }
-
-        if let Err(e) = code.handle_fixups() {
-            eprintln!("Assembly Error (Pass 2): {}", e);
+        if let Err(e) = code.assemble(stmts) {
+            eprintln!("Assembly Error: {}", e);
             std::process::exit(1);
         }
 
