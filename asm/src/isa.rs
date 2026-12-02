@@ -106,7 +106,7 @@ impl Reg {
 pub enum Arg {
     Reg(Reg),
     Expr(Expr),
-    String(String),
+    String(Vec<u8>), // bytes: source text as UTF-8, an escape as its one byte
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

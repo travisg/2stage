@@ -337,8 +337,6 @@ strings. What writing it cost, largest first.
 
 **Assembler (tooling, not ISA):**
 
-- **No string escapes, and `.word` takes one value.** CR LF, and the backspace-space-
-  backspace sequence, are runs of `.word` lines between `.ascii` pieces.
 - **No `.org` and no space reservation.** The line buffer and stack sit at `#define`d
   addresses. A program can't be assembled for a load address either, so code loaded at
   0x1000 must be position independent.

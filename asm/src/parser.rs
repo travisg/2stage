@@ -148,8 +148,17 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
 
     expr.define(bitwise.boxed());
 
+    // A string is bytes: the same escapes as a character literal, other text as UTF-8.
     let string = just('"')
-        .ignore_then(none_of('"').repeated().collect::<String>())
+        .ignore_then(
+            escape
+                .clone()
+                .map(|c: char| vec![c as u8])
+                .or(none_of("\\\"\n").map(|c: char| c.to_string().into_bytes()))
+                .repeated()
+                .collect::<Vec<Vec<u8>>>()
+                .map(|v| v.concat()),
+        )
         .then_ignore(just('"'));
 
     let arg = choice((
@@ -289,7 +298,31 @@ mod tests {
 
     #[test]
     fn strings_are_double_quoted() {
-        assert!(matches!(word(".ascii \"it's\"").as_deref(), Some([Arg::String(s)]) if s == "it's"));
+        assert_eq!(word(".ascii \"it's\""), Some(vec![Arg::String(b"it's".to_vec())]));
         assert_eq!(word(".ascii 'ab'"), None);
+    }
+
+    #[test]
+    fn string_escapes() {
+        assert_eq!(
+            word(".ascii \"a\\r\\n\\\"\\\\\\x80\\0\""),
+            Some(vec![Arg::String(b"a\r\n\"\\\x80\0".to_vec())])
+        );
+        // text outside escapes is UTF-8
+        assert_eq!(word(".ascii \"\u{e9}\""), Some(vec![Arg::String(vec![0xc3, 0xa9])]));
+        assert_eq!(word(".ascii \"\\q\""), None);
+        assert_eq!(word(".ascii \"ab"), None);
+    }
+
+    #[test]
+    fn word_lists() {
+        assert_eq!(
+            word(".word 1, 'a', x + 2"),
+            Some(vec![
+                Arg::Expr(Expr::Num(1)),
+                Arg::Expr(Expr::Num(0x61)),
+                Arg::Expr(Expr::Add(Box::new(Expr::Sym("x".into())), Box::new(Expr::Num(2)))),
+            ])
+        );
     }
 }

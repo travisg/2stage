@@ -314,30 +314,46 @@ bc00 // 0x0138 crclr 0x0
 55aa // 0x0139 .word 55aa
 0139 // 0x013a .word label_data
 0010 // 0x013b .word 0010
-0054 // 0x013c .ascii 'Test'
+0054 // 0x013c .ascii "Test"
 0065
 0073
 0074
-005a // 0x0140 .asciiz 'Zero'
+005a // 0x0140 .asciiz "Zero"
 0065
 0072
 006f
 0000
-6150 // 0x0145 .asciib 'Pack'
+6150 // 0x0145 .asciib "Pack"
 6b63
-6554 // 0x0147 .asciibz 'Term'
+6554 // 0x0147 .asciibz "Term"
 6d72
 0000
-c153 // 0x014a ldr r1, r2, r3
-c14c // 0x014b ldr r1, r2, 0xfffffffc
-c150 // 0x014c ldr r1, r2, 0x1f4
+0001 // 0x014a .word 0001
+fffe // 0x014b .word fffe
+0139 // 0x014c .word label_data
+0078 // 0x014d .word 0078
+00f1 // 0x014e .word 00f1
+0061 // 0x014f .asciiz "a\r\n\t\"\\\x80\x00b"
+000d
+000a
+0009
+0022
+005c
+0080
+0000
+0062
+0000
+7f08 // 0x0159 .asciib "\x08\x7f"
+c153 // 0x015a ldr r1, r2, r3
+c14c // 0x015b ldr r1, r2, 0xfffffffc
+c150 // 0x015c ldr r1, r2, 0x1f4
 01f4
-c140 // 0x014e ldr r1, r2
-c110 // 0x014f ldr r1, 0x1000
+c140 // 0x015e ldr r1, r2
+c110 // 0x015f ldr r1, 0x1000
 1000
-c914 // 0x0151 ldr r1, r7, 0x14
-c11a // 0x0152 ldr r1, pc, lit
-ff2b
-d900 // 0x0154 str r1, r7
-e233 // 0x0155 ldrb r2, r1, r3
-eb22 // 0x0156 strb r3, r1, 0x2
+c914 // 0x0161 ldr r1, r7, 0x14
+c11a // 0x0162 ldr r1, pc, lit
+ff1b
+d900 // 0x0164 str r1, r7
+e233 // 0x0165 ldrb r2, r1, r3
+eb22 // 0x0166 strb r3, r1, 0x2

@@ -340,42 +340,19 @@ crlf:
 ; ---- strings ----
 
 banner:
-    .word   13
-    .word   10
-    .ascii  "2stage monitor, h for help"
-    .word   13
-    .word   10
-    .word   0
+    .asciiz "\r\n2stage monitor, h for help\r\n"
 prompt_str:
     .asciiz "> "
 bs_str:
-    .word   8
-    .word   32
-    .word   8
-    .word   0
+    .asciiz "\b \b"
 error_str:
-    .ascii  "bad arguments, h for help"
-    .word   13
-    .word   10
-    .word   0
+    .asciiz "bad arguments, h for help\r\n"
 unknown_str:
-    .ascii  "unknown command, h for help"
-    .word   13
-    .word   10
-    .word   0
+    .asciiz "unknown command, h for help\r\n"
 go_str:
     .asciiz "returned "
 help_text:
-    .ascii  "d addr [count]   dump count words (default 16)"
-    .word   13
-    .word   10
-    .ascii  "m addr word...   write words from addr"
-    .word   13
-    .word   10
-    .ascii  "g addr           call addr, print the r1 it returns"
-    .word   13
-    .word   10
-    .ascii  "h, ?             this help"
-    .word   13
-    .word   10
-    .word   0
+    .ascii  "d addr [count]   dump count words (default 16)\r\n"
+    .ascii  "m addr word...   write words from addr\r\n"
+    .ascii  "g addr           call addr, print the r1 it returns\r\n"
+    .asciiz "h, ?             this help\r\n"

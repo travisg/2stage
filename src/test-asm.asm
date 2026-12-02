@@ -340,6 +340,9 @@ label_data:
     .asciiz "Zero"
     .asciib "Pack"
     .asciibz "Term"
+    .word 1, -2, label_data, 'x', far_target + 1
+    .asciiz "a\r\n\t\"\\\x80\0b"
+    .asciib "\b\x7f"
 
     ; 15. Bracketed memory operands (same encodings as the comma form)
     ldr r1, [r2 + r3]

@@ -225,7 +225,7 @@ impl Codegen {
                     format!("{:?}", e)
                 }
             }
-            Arg::String(s) => format!("\"{}\"", s),
+            Arg::String(s) => format!("\"{}\"", s.escape_ascii()),
         }
     }
 
@@ -331,39 +331,34 @@ impl Codegen {
             println!("add directive {}", name);
         }
         if name == "word" {
-            let arg = args.get(0).ok_or("Expected argument for .word")?;
-            let mut data = Vec::new();
-            let mut fixup_type = FixupType::None;
-            let mut fixup_sym = None;
-            let mut string = format!(".word");
-
-            match arg {
-                Arg::Expr(e) => {
-                    if let Expr::Sym(s) = e {
-                        fixup_type = FixupType::DataAbs16;
-                        fixup_sym = Some(s.clone());
-                        string = format!(".word {}", s);
-                        data.push(0);
-                    } else if let Ok(val) = self.eval_expr(e) {
-                        data.push((val & 0xffff) as u16);
-                        string = format!(".word {:04x}", val & 0xffff);
-                    } else {
-                        return Err("Unresolved complex expression in .word".into());
-                    }
-                }
-                _ => return Err(".word expected expression".into()),
+            // one data word per value, each with its own fixup
+            if args.is_empty() {
+                return Err("Expected argument for .word".into());
             }
-
-            let len = data.len() as u16;
-            self.output.push(OutputData::Data {
-                addr: self.cur_addr,
-                length: len,
-                string,
-                data,
-                fixup_type,
-                fixup_sym,
-            });
-            self.cur_addr += len;
+            for arg in &args {
+                let (val, string, fixup_type, fixup_sym) = match arg {
+                    Arg::Expr(Expr::Sym(s)) => {
+                        (0, format!(".word {}", s), FixupType::DataAbs16, Some(s.clone()))
+                    }
+                    Arg::Expr(e) => match self.eval_expr(e) {
+                        Ok(v) => {
+                            let v = (v & 0xffff) as u16;
+                            (v, format!(".word {:04x}", v), FixupType::None, None)
+                        }
+                        Err(_) => return Err("Unresolved complex expression in .word".into()),
+                    },
+                    _ => return Err(".word expected expression".into()),
+                };
+                self.output.push(OutputData::Data {
+                    addr: self.cur_addr,
+                    length: 1,
+                    string,
+                    data: vec![val],
+                    fixup_type,
+                    fixup_sym,
+                });
+                self.cur_addr += 1;
+            }
         } else if name == "ascii" || name == "asciiz" || name == "asciib" || name == "asciibz" {
             let arg = args
                 .get(0)
@@ -371,11 +366,12 @@ impl Codegen {
             let mut data = Vec::new();
 
             if let Arg::String(s) = arg {
-                let mut bytes = s.clone().into_bytes();
+                let mut bytes = s.clone();
                 if name.ends_with("z") {
                     bytes.push(0);
                 }
-                let string = format!(".{} '{}'", name, s);
+                // escaped, so a control character can't break the listing line
+                let string = format!(".{} \"{}\"", name, s.escape_ascii());
 
                 if name == "ascii" || name == "asciiz" {
                     for b in bytes {
