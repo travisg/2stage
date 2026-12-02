@@ -240,6 +240,22 @@ far_target:
     add r3, r4, ~0x0F
     .word (100 / 4) | (1 << 7)
 
+    ; 12b. Character literals are numbers, escapes included
+    cmp r1, 'a'
+    cmp r1, '\r'
+    mov r2, '0' + 9
+    sub r3, 'a' - 10
+    .word ';'
+    .word '"'
+    .word '\''
+    .word '\\'
+    .word '\n'
+    .word '\t'
+    .word '\b'
+    .word '\0'
+    .word '\x7f'
+    .word ' '
+
     ; 13. Macros
     ADD_MACRO(r1, r2, r3)
 

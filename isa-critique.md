@@ -337,8 +337,6 @@ strings. What writing it cost, largest first.
 
 **Assembler (tooling, not ISA):**
 
-- **No character literals.** `'d'` parses as a string, so the command table says
-  `.word 0x64 ; d` and the code says `mov r1, 0x3a ; ':'`.
 - **No string escapes, and `.word` takes one value.** CR LF, and the backspace-space-
   backspace sequence, are runs of `.word` lines between `.ascii` pieces.
 - **No `.org` and no space reservation.** The line buffer and stack sit at `#define`d
@@ -353,8 +351,8 @@ strings. What writing it cost, largest first.
 **ISA:**
 
 - **Immediates of -8..7.** 25 of the 42 two-word instructions are an ALU op whose
-  only reason for the second word is a character constant or a small mask: `cmp r1, 13`
-  / `10` / `8` / `127` / `32`, `sub r3, 0x30`, `or r3, 0x20`, `and r1, r4, 15`,
+  only reason for the second word is a character constant or a small mask: `cmp r1, '\r'`
+  / `'\n'` / `'\b'` / `127` / `' '`, `sub r3, '0'`, `or r3, 0x20`, `and r1, r4, 15`,
   `mov r1, 16`. A byte immediate for `cmp`/`mov` would be the biggest density win for
   text handling, but there is no opcode room for it short of the mul/div slots. Noted
   only; no proposal.

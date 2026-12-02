@@ -29,8 +29,38 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
     ))
     .then_ignore(ident_char.not());
 
-    // Number parsing: dec or hex
+    // Escape sequences, after the backslash.
+    let escape = just('\\').ignore_then(choice((
+        just('n').to('\n'),
+        just('r').to('\r'),
+        just('t').to('\t'),
+        just('b').to('\x08'),
+        just('0').to('\0'),
+        just('\\').to('\\'),
+        just('\'').to('\''),
+        just('"').to('"'),
+        just('x').ignore_then(
+            one_of("0123456789abcdefABCDEF")
+                .repeated()
+                .exactly(2)
+                .to_slice()
+                .map(|s: &str| u8::from_str_radix(s, 16).unwrap() as char),
+        ),
+    )));
+
+    // A character literal is its ASCII value: 'a', '\r', '\x7f'.
+    let char_lit = just('\'')
+        .ignore_then(
+            escape
+                .clone()
+                .or(any().filter(|c: &char| c.is_ascii() && !matches!(c, '\\' | '\'' | '\n'))),
+        )
+        .then_ignore(just('\''))
+        .map(|c| c as i32);
+
+    // Number parsing: dec, hex or a character
     let num = choice((
+        char_lit,
         just("0x").or(just("0X")).ignore_then(
             text::digits(16)
                 .to_slice()
@@ -120,10 +150,7 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
 
     let string = just('"')
         .ignore_then(none_of('"').repeated().collect::<String>())
-        .then_ignore(just('"'))
-        .or(just('\'')
-            .ignore_then(none_of('\'').repeated().collect::<String>())
-            .then_ignore(just('\'')));
+        .then_ignore(just('"'));
 
     let arg = choice((
         reg.clone().map(Arg::Reg),
@@ -221,4 +248,48 @@ pub fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(Stmt, Span)>, extra::Err<Ri
         .padded()
         .padded_by(comment.repeated())
         .padded_by(preprocessor_directive.padded().repeated()) // rough handling
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(src: &str) -> Option<Vec<Arg>> {
+        let (stmts, errs) = parser().parse(src).into_output_errors();
+        if !errs.is_empty() {
+            return None;
+        }
+        match stmts?.into_iter().next()?.0 {
+            Stmt::Directive(_, args) => Some(args),
+            _ => None,
+        }
+    }
+
+    fn value(src: &str) -> Option<i32> {
+        match word(src)?.as_slice() {
+            [Arg::Expr(Expr::Num(n))] => Some(*n),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn char_literals() {
+        assert_eq!(value(".word 'a'"), Some(0x61));
+        assert_eq!(value(".word '\\r'"), Some(13));
+        assert_eq!(value(".word '\\xff'"), Some(0xff));
+        assert_eq!(value(".word ';'"), Some(0x3b));
+    }
+
+    #[test]
+    fn bad_char_literals_are_rejected() {
+        for src in [".word ''", ".word 'ab'", ".word '\\q'", ".word '\\x7'", ".word '\\'"] {
+            assert_eq!(value(src), None, "{}", src);
+        }
+    }
+
+    #[test]
+    fn strings_are_double_quoted() {
+        assert!(matches!(word(".ascii \"it's\"").as_deref(), Some([Arg::String(s)]) if s == "it's"));
+        assert_eq!(word(".ascii 'ab'"), None);
+    }
 }

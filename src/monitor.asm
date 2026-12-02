@@ -83,15 +83,15 @@ error:
     b       prompt_reset
 
 cmd_table:
-    .word   0x64                ; d
+    .word   'd'
     b       cmd_dump
-    .word   0x6d                ; m
+    .word   'm'
     b       cmd_mem
-    .word   0x67                ; g
+    .word   'g'
     b       cmd_go
-    .word   0x68                ; h
+    .word   'h'
     b       cmd_help
-    .word   0x3f                ; ?
+    .word   '?'
     b       cmd_help
     .word   0
 
@@ -113,7 +113,7 @@ dump_have_count:
     mov     r4, r1              ; r4 = words left
     call    dump_addr
 dump_loop:
-    mov     r1, 32
+    mov     r1, ' '
     call    putc
     ldr     r1, r5
     call    puthex
@@ -134,7 +134,7 @@ dump_addr:
     push    {lr}
     mov     r1, r5
     call    puthex
-    mov     r1, 0x3a
+    mov     r1, ':'
     call    putc
     pop     {pc}
 
@@ -190,15 +190,15 @@ getline:
     mov     r4, LINEBUF
 getline_loop:
     call    getc
-    cmp     r1, 13
+    cmp     r1, '\r'
     beq     getline_done
-    cmp     r1, 10
+    cmp     r1, '\n'
     beq     getline_done
-    cmp     r1, 8
+    cmp     r1, '\b'
     beq     getline_bs
-    cmp     r1, 127
+    cmp     r1, 127             ; DEL
     beq     getline_bs
-    cmp     r1, 32
+    cmp     r1, ' '
     blo     getline_loop
     mov     r2, LINEBUF + LINEMAX
     cmp     r4, r2
@@ -223,7 +223,7 @@ getline_done:
 ; advance r4 past spaces; uses r3
 skipspace:
     ldr     r3, r4
-    cmp     r3, 32
+    cmp     r3, ' '
     bne     skipspace_done
     incnw   r4
     b       skipspace
@@ -233,7 +233,7 @@ skipspace_done:
 ; go to error unless only spaces are left at r4; uses r3
 endargs:
     ldr     r3, r4
-    cmp     r3, 32
+    cmp     r3, ' '
     bne     endargs_check
     incnw   r4
     b       endargs
@@ -249,18 +249,18 @@ gethex:
     clr     r2
 gethex_space:
     ldr     r3, r4
-    cmp     r3, 32
+    cmp     r3, ' '
     bne     gethex_loop
     incnw   r4
     b       gethex_space
 gethex_loop:
     ldr     r3, r4
     or      r3, 0x20            ; lower case; digits already have 0x20 set
-    sub     r3, 0x30
+    sub     r3, '0'
     blo     gethex_done         ; below '0'
     cmp     r3, 10
     blo     gethex_digit
-    sub     r3, 39              ; 'a' becomes 10
+    sub     r3, 'a' - '0' - 10
     cmp     r3, 10
     blo     gethex_done
     cmp     r3, 16
@@ -320,9 +320,9 @@ puthex_loop:
     and     r1, r4, 15
     cmp     r1, 10
     blo     puthex_digit
-    add     r1, 39              ; 10 becomes 'a'
+    add     r1, 'a' - '0' - 10
 puthex_digit:
-    add     r1, 0x30
+    add     r1, '0'
     call    putc
     dec     r5
     bne     puthex_loop
@@ -331,9 +331,9 @@ puthex_digit:
 ; send CR LF; uses r1-r3
 crlf:
     push    {lr}
-    mov     r1, 13
+    mov     r1, '\r'
     call    putc
-    mov     r1, 10
+    mov     r1, '\n'
     call    putc
     pop     {pc}
 
